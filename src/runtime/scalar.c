@@ -1551,14 +1551,17 @@ static int match_construct(MslCoreMatch* match,
     HSD_ObjAllocEnsureFree(&gobj_alloc_data,
                            128 + 64 * samus_count + 32 * link_count +
                                32 * sheik_count + 64 * ics_count +
-                               32 * kirby_count);
+                               32 * kirby_count +
+                               MSL_CORE_EFFECT_MODEL_SLOT_CAPACITY);
     // Every live item GObj schedules a proc, and Ness's steered PK Thunder
     // plus PK Fire pillars keep the most item GObjs alive at once: an
     // hour-long four-Ness chaos soak peaked at 365 live procs against the
     // former flat 256, aborting in HSD_GObj_SetupProc. Two Ness beside two
     // Pikachu measured 267, so one Ness already leaves the flat figure thin.
     // tests/melee_core/pool_chaos_soak.c
-    HSD_ObjAllocEnsureFree(&gobjproc_alloc_data, 256 + 64 * ness_count);
+    HSD_ObjAllocEnsureFree(&gobjproc_alloc_data,
+                           256 + 64 * ness_count +
+                               MSL_CORE_EFFECT_MODEL_SLOT_CAPACITY);
     // The reached Peach article graph consumes twelve temporary matrix-pool
     // slots. The resulting fifteen-item bound rounds to the established
     // 256-slot small-object reserve.

@@ -18,6 +18,7 @@ enum {
     // refs/melee/src/melee/ef/efasync.c::efAsync_DatEntries
     MSL_CORE_EFFECT_BANK_CAPACITY = 49,
     MSL_CORE_EFFECT_QUEUE_CAPACITY = 256,
+    MSL_CORE_EFFECT_MODEL_SLOT_CAPACITY = 64,
     MSL_CORE_EFFECT_COMMON_MODEL_CAPACITY = 0x28,
     MSL_CORE_EFFECT_MODEL_START_CAPACITY = 4,
 };
@@ -34,6 +35,12 @@ typedef struct MslCoreEffectQueueNode {
     HSD_JObj* jobj;
     Vec3 params;
 } MslCoreEffectQueueNode;
+
+typedef struct MslCoreEffectModelSlot {
+    HSD_GObj* parent;
+    u16 lifetime;
+    u8 state_flags;
+} MslCoreEffectModelSlot;
 
 typedef struct MslCoreEffectGeneratorBank {
     HSD_Archive* archive;
@@ -60,6 +67,7 @@ typedef struct MslCoreEffectData {
 typedef struct MslCoreEffectState {
     MslCoreEffectQueueNode nodes[MSL_CORE_EFFECT_QUEUE_CAPACITY];
     MslCoreEffectQueueNode* free;
+    MslCoreEffectModelSlot model_slots[MSL_CORE_EFFECT_MODEL_SLOT_CAPACITY];
 } MslCoreEffectState;
 
 void msl_effect_game_data_init(MslCoreEffectData* data);

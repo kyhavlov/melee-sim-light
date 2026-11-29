@@ -172,21 +172,6 @@ int un_80322598(int spawn_id, float pos_y)
     return 0;
 }
 
-// Presentation/audio/effect owners are side-effect-free in the headless
-// runtime. Gameplay script timing remains in ftaction/lbcommand. Preserve the
-// real prototypes because Wasm validates every direct-call signature.
-void efLib_DestroyAll(HSD_GObj* gobj)
-{
-    (void) gobj;
-}
-void efLib_PauseAll(HSD_GObj* gobj)
-{
-    (void) gobj;
-}
-void efLib_ResumeAll(HSD_GObj* gobj)
-{
-    (void) gobj;
-}
 // Hosted GameData loads every effect bank eagerly at init
 // (runtime/effects.c::msl_effect_data_init), so the retail sync/async bank
 // loaders that Kirby's copy loader and the fighter data loaders call are

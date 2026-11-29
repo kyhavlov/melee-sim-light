@@ -3531,8 +3531,10 @@ void ftColl_8007BE3C(Fighter_GObj* gobj)
         HSD_GObj* source_copy = source;
 
 #ifdef MSL_CORE_HOSTED
-        // A destroyed item no longer receives credit for deferred damage.
-        switch (source_copy != NULL ? source_copy->classifier : 0) {
+        // Deferred tip damage resolves the GObj slot at application time.
+        // A free slot has no user data and can be reused before this point.
+        switch (source_copy != NULL && source_copy->user_data != NULL
+                    ? source_copy->classifier : 0) {
 #else
         switch (source_copy->classifier) {
 #endif

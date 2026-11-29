@@ -2,6 +2,7 @@
 
 #include "cm/camera.h"
 #include "ef/efasync.h"
+#include "ef/eflib.h"
 #include "ef/efsync.h"
 #include "ef/types.h"
 #include "gr/ground.h"
@@ -13,7 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <baselib/gobj.h>
+#include <baselib/gobjplink.h>
 #include <baselib/gobjproc.h>
+#include <baselib/gobjuserdata.h>
 #include <baselib/jobj.h>
 #include <baselib/psstructs.h>
 #include <baselib/random.h>
@@ -458,6 +461,101 @@ static void msl_effect_consume_common_model_start(int model_id)
     }
 }
 
+static void msl_effect_release_model_slot(void* data)
+{
+    MslCoreEffectModelSlot* slot = data;
+    slot->parent = NULL;
+    slot->lifetime = 0;
+}
+
+static void msl_effect_update_model_slot(HSD_GObj* gobj)
+{
+    MslCoreEffectModelSlot* slot = gobj->user_data;
+    switch (slot->state_flags) {
+    case EF_STATE_PAUSED:
+        return;
+    case EF_STATE_ENTERING_PAUSE:
+        slot->state_flags = EF_STATE_PAUSED;
+        break;
+    }
+    if (--slot->lifetime == 0) {
+        HSD_GObjPLink_80390228(gobj);
+    }
+}
+
+static void msl_effect_spawn_common_model(HSD_GObj* parent, int model_id)
+{
+    const EF_EffectDesc* desc = &msl_effect_banks[0].models[model_id];
+    u16 lifetime = desc->lifetime;
+
+    // Finite common impact effects share the GObj allocator with items.
+    // Their source lifetime affects deferred tip-hit credit when a freed
+    // item slot is reused. Keep their allocation and priority-15 expiry.
+    // refs/melee/src/melee/ef/{efasync.c::efAsync_Dispatch,eflib.c::efLib_Create}
+    if (lifetime != 0 && msl_bound_effect_state != NULL) {
+        MslCoreEffectModelSlot* slots = msl_bound_effect_state->model_slots;
+        MslCoreEffectModelSlot* slot = slots;
+        while (slot != slots + MSL_CORE_EFFECT_MODEL_SLOT_CAPACITY &&
+               slot->lifetime != 0)
+        {
+            ++slot;
+        }
+        if (slot == slots + MSL_CORE_EFFECT_MODEL_SLOT_CAPACITY) {
+            // efLib_RemoveLast frees the oldest effect on process link 11.
+            HSD_GObj* oldest = HSD_GObj_Entities->x2C;
+            while (oldest->classifier != HSD_GOBJ_CLASS_EFFECT) {
+                oldest = oldest->next;
+            }
+            slot = oldest->user_data;
+            HSD_GObjPLink_80390228(oldest);
+        }
+        HSD_GObj* gobj = GObj_Create(HSD_GOBJ_CLASS_EFFECT, 11, 0);
+        slot->parent = parent;
+        slot->lifetime = lifetime + 1;
+        // efAsync_Dispatch leaves model 0x27 subject to hitlag pauses.
+        slot->state_flags = model_id == 0x27 ? EF_STATE_ACTIVE : EF_STATE_ASYNC;
+        GObj_InitUserData(gobj, 8, msl_effect_release_model_slot, slot);
+        HSD_GObj_SetupProc(gobj, msl_effect_update_model_slot, 15);
+    }
+    msl_effect_consume_common_model_start(model_id);
+}
+
+static void msl_effect_set_pause(HSD_GObj* parent, u8 state)
+{
+    for (HSD_GObj* gobj = HSD_GObj_Entities->x2C; gobj != NULL; gobj = gobj->next) {
+        if (gobj->classifier == HSD_GOBJ_CLASS_EFFECT) {
+            MslCoreEffectModelSlot* slot = gobj->user_data;
+            if (slot->parent == parent && !(slot->state_flags & EF_STATE_ASYNC)) {
+                slot->state_flags = state;
+            }
+        }
+    }
+}
+
+void efLib_PauseAll(HSD_GObj* parent)
+{
+    msl_effect_set_pause(parent, EF_STATE_ENTERING_PAUSE);
+}
+
+void efLib_ResumeAll(HSD_GObj* parent)
+{
+    msl_effect_set_pause(parent, EF_STATE_ACTIVE);
+}
+
+void efLib_DestroyAll(HSD_GObj* parent)
+{
+    for (HSD_GObj* gobj = HSD_GObj_Entities->x2C; gobj != NULL;) {
+        HSD_GObj* next = gobj->next;
+        if (gobj->classifier == HSD_GOBJ_CLASS_EFFECT) {
+            const MslCoreEffectModelSlot* slot = gobj->user_data;
+            if (slot->parent == parent) {
+                HSD_GObjPLink_80390228(gobj);
+            }
+        }
+        gobj = next;
+    }
+}
+
 static void msl_effect_consume_common_dispatch_generator(s32 gfx_id)
 {
     s32 generator_id = -1;
@@ -581,10 +679,9 @@ static void msl_effect_consume_common_dispatch_generator(s32 gfx_id)
 
 void* efSync_Spawn(s32 gfx_id, HSD_GObj* gobj, ...)
 {
-    (void) gobj;
-    // Visual objects are excluded, but immediate generator initialization and
-    // explicit dispatch randomness share the gameplay HSD stream. The lookup
-    // above reads `kind` and `random` directly from EfCoData/EfFxData and
+    // Immediate generator initialization and explicit dispatch randomness
+    // share the gameplay HSD stream. The lookup above reads `kind` and
+    // `random` directly from EfCoData/EfFxData and
     // applies hsd_8039F05C's source gate.
     // refs/melee/src/melee/ef/{efsync.c,efasync.c,efalt.c}
     // refs/melee/src/sysdolphin/baselib/particle.c::hsd_8039F05C
@@ -677,18 +774,18 @@ void* efSync_Spawn(s32 gfx_id, HSD_GObj* gobj, ...)
     switch (gfx_id) {
     case 0x3E8: {
         int model_id = HSD_Randi(8) == 0 ? 9 : 10;
-        msl_effect_consume_common_model_start(model_id);
+        msl_effect_spawn_common_model(gobj, model_id);
         break;
     }
     case 0x3EB:
-        msl_effect_consume_common_model_start(7);
+        msl_effect_spawn_common_model(gobj, 7);
         break;
     case 0x3EC:
-        msl_effect_consume_common_model_start(8);
+        msl_effect_spawn_common_model(gobj, 8);
         (void) HSD_Randf();
         break;
     case 0x3EE:
-        msl_effect_consume_common_model_start(0x27);
+        msl_effect_spawn_common_model(gobj, 0x27);
         (void) HSD_Randf();
         break;
     // The smoke/impact puff family dispatches straight model creations
@@ -705,14 +802,14 @@ void* efSync_Spawn(s32 gfx_id, HSD_GObj* gobj, ...)
     case 0x3FA:
     case 0x3FB:
     case 0x3FC:
-        msl_effect_consume_common_model_start(gfx_id - 0x3E5);
+        msl_effect_spawn_common_model(gobj, gfx_id - 0x3E5);
         break;
     // Large fire impact: efLib_Create_Attach_Pos(3, ...) whose frame-zero
     // DPtcl events initialize the explosion's generator fan-out (observed as
     // the retail 60-draw block ahead of the DamageFlyRoll roll on Mario
     // f-smash hits). refs/melee/src/melee/ef/efasync.c::efAsync_Dispatch
     case 0x3FD:
-        msl_effect_consume_common_model_start(3);
+        msl_effect_spawn_common_model(gobj, 3);
         break;
     // Yoshi ground-pound landing dust and Egg Roll wall bump: straight
     // model creations (efLib_Create_Attach_Pos(5) and (4)) with no
@@ -720,10 +817,13 @@ void* efSync_Spawn(s32 gfx_id, HSD_GObj* gobj, ...)
     // RNG-bearing generators.
     // refs/melee/src/melee/ef/efasync.c::efAsync_Dispatch
     case 0x3FF:
-        msl_effect_consume_common_model_start(5);
+        msl_effect_spawn_common_model(gobj, 5);
+        break;
+    case 0x404:
+        msl_effect_spawn_common_model(gobj, 0x18);
         break;
     case 0x406:
-        msl_effect_consume_common_model_start(4);
+        msl_effect_spawn_common_model(gobj, 4);
         break;
     case 0x427: {
         int i;
@@ -749,13 +849,36 @@ void* efSync_Spawn(s32 gfx_id, HSD_GObj* gobj, ...)
 
 static void msl_effect_process(HSD_GObj* gobj, MslCoreEffectQueueNode* node)
 {
-    if (node->spawn_kind == EF_SPAWN_CAMERA_SHAKE) {
-        Vec3 position;
+    Vec3 position;
+    Vec3* offset = NULL;
+
+    // Retail efAsync_QueueProcessDeferred resolves position effects before
+    // dispatch. The matrix read can update a grab constraint's local SRT
+    // before ftCo_800DB500 saves it for release.
+    switch (node->spawn_kind) {
+    case EF_SPAWN_POS_OFFSET:
+    case EF_SPAWN_POS_OFFSET_PARAM:
+    case EF_SPAWN_POS_OFFSET_PARAM2:
+        offset = &node->params;
+        // fall through
+    case EF_SPAWN_POS:
+    case EF_SPAWN_POS_PARAM:
+        if (node->jobj != NULL) {
+            if (node->jobj->parent != NULL) {
+                HSD_JObjSetupMatrix(node->jobj);
+            } else {
+                lb_8000B1CC(node->jobj, offset, &position);
+            }
+        }
+        break;
+    case EF_SPAWN_CAMERA_SHAKE:
         lb_8000B1CC(node->jobj, &node->params, &position);
         Camera_80030E44(node->gfx_id, &position);
-    } else {
-        efSync_Spawn(node->gfx_id, gobj);
+        return;
+    default:
+        break;
     }
+    efSync_Spawn(node->gfx_id, gobj);
 }
 
 void efAsync_QueueFlush(HSD_GObj* gobj, void* queue_head)
@@ -789,7 +912,12 @@ void efAsync_Spawn(HSD_GObj* gobj, void* queue_head, u32 spawn_kind,
     node->spawn_kind = spawn_kind;
     node->gfx_id = gfx_id;
     node->jobj = jobj;
-    if (spawn_kind == EF_SPAWN_CAMERA_SHAKE) {
+    if (spawn_kind == EF_SPAWN_CAMERA_SHAKE ||
+        (jobj != NULL &&
+         (spawn_kind == EF_SPAWN_POS_OFFSET ||
+          spawn_kind == EF_SPAWN_POS_OFFSET_PARAM ||
+          spawn_kind == EF_SPAWN_POS_OFFSET_PARAM2)))
+    {
         va_list args;
         va_start(args, jobj);
         node->params = *va_arg(args, Vec3*);

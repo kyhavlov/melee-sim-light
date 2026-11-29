@@ -47,8 +47,12 @@
 #include <baselib/gobj.h>
 #include <baselib/objalloc.h>
 #include <baselib/robj.h>
+#include "ef/eflib.h"
+#include "ef/efsync.h"
+#include "ft/ftcoll.h"
 #include "it/forward.h"
 #include "it/item.h"
+#include "it/items/itfoxlaser.h"
 
 enum {
   // The entry animation is still running well past this; a B edge pressed
@@ -280,6 +284,70 @@ static void config_init(MslCoreMatchConfig* config, const Scenario* scenario) {
 static int step(MslCoreMatch* match, const MslCoreInput* input) {
   MslCoreStageEvents events = {0};
   return msl_core_match_step(match, input, match->random_seed, &events);
+}
+
+static int test_deferred_item_credit(MslCoreMatch* match, const MslCoreGameData* game_data) {
+  const Scenario scenario = {.stage_id = 32, .num_players = 2, .char_ids = {CHAR_FALCO, CHAR_FOX}};
+  MslCoreMatchConfig config;
+  MslCoreInput previous = {0};
+  config_init(&config, &scenario);
+
+  enum { EMPTY_SLOT, REUSED_SLOT, EXPIRED_IMPACT_SLOT, PAUSED_IMPACT_SLOT };
+  for (int case_id = EMPTY_SLOT; case_id <= PAUSED_IMPACT_SLOT; ++case_id) {
+    if (msl_core_match_reset(match, game_data, &config, &previous) != 0) {
+      return -1;
+    }
+    Fighter_GObj* attacker = match->fighters[0];
+    Fighter_GObj* victim = match->fighters[1];
+    Fighter* source_fp = attacker->user_data;
+    Fighter* target_fp = victim->user_data;
+    it_8029C6CC(0, 5, attacker, &source_fp->cur_pos, It_Kind_Falco_Laser);
+    Item_GObj* slot = HSD_GObj_Entities->items;
+    if (slot == NULL) {
+      return -1;
+    }
+    HSD_GObj* impact = NULL;
+    bool paused = case_id == PAUSED_IMPACT_SLOT;
+    if (case_id == EXPIRED_IMPACT_SLOT || paused) {
+      efSync_Spawn(paused ? 0x3EE : 0x404, attacker);
+      impact = match->gobj.p_link_tail[11];
+      if (impact == NULL || impact->classifier != HSD_GOBJ_CLASS_EFFECT) {
+        return -1;
+      }
+    }
+    target_fp->dmg.x1894 = slot;
+    Item_8026A8EC(slot);
+    if (impact != NULL) {
+      // The 0x3EE effect's first paused tick still counts toward expiry.
+      int updates = paused ? 11 + 3 : 13;
+      efLib_PauseAll(attacker);
+      for (int frame = 0; frame < updates; ++frame) {
+        if (frame == 4) {
+          efLib_ResumeAll(attacker);
+        }
+        if (step(match, &previous) != 0 ||
+            (match->gobj.p_link_tail[11] == impact) != (frame < updates - 1)) {
+          return -1;
+        }
+      }
+      target_fp->dmg.x1894 = slot;
+    }
+    target_fp->dmg.x1898 = 1;
+    if (case_id != EMPTY_SLOT) {
+      it_8029C6CC(0, 5, attacker, &source_fp->cur_pos, It_Kind_Falco_Laser);
+      if (HSD_GObj_Entities->items != (impact != NULL ? impact : slot)) {
+        return -1;
+      }
+    }
+
+    ftColl_8007BE3C(victim);
+    if (target_fp->dmg.x1838_percentTemp != 1 ||
+        source_fp->x2090 != (case_id == REUSED_SLOT)) {
+      fprintf(stderr, "deferred tip hit lost damage or credited the wrong item slot\n");
+      return -1;
+    }
+  }
+  return 0;
 }
 
 static void live_articles(const MslCoreMatch* match, uint32_t* detonations,
@@ -829,6 +897,9 @@ int main(int argc, char** argv) {
     if (run_scenario(match, game_data, &scenarios[i]) != 0) {
       goto done;
     }
+  }
+  if (test_deferred_item_credit(match, game_data) != 0) {
+    goto done;
   }
   result = 0;
 
