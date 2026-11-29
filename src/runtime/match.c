@@ -423,6 +423,10 @@ void msl_ucf_apply_dashback(Fighter* fp)
     if (dash_input < p_ftCommonData->x3C) {
         return;
     }
+    if (msl_core_active_match()->config.ucf_074_disabled_ports &
+        (1U << fp->x618_player_id)) {
+        return;
+    }
     // The hook at 0x800C9A44 checks physical X now and two frames ago.
     if (msl_ucf_check_xsmash(fp)) {
         fp->mv.co.turn.has_turned = 1;
@@ -456,6 +460,10 @@ bool msl_ucf_damagefall_wiggle_check(const Fighter* fp)
     // normalized sample was below the ordinary wiggle threshold.
     if (hold_time != 1) {
         return hold_time < 1;
+    }
+    // The 0.74 netplay bundle has no hook at 0x800908F4.
+    if (msl_slippi_patch(MSL_PATCH_UCF_074)) {
+        return hold_time < p_ftCommonData->x214;
     }
     last_stick_x = fp->input.lstick1.x;
     if (last_stick_x < 0.0F) {
@@ -513,6 +521,10 @@ bool msl_ucf_suppress_spotdodge(const Fighter* fp)
     if (fp->input.cstick.y <= p_ftCommonData->x314) {
         return false;
     }
+    if (msl_core_active_match()->config.ucf_074_disabled_ports &
+        (1U << fp->x618_player_id)) {
+        return false;
+    }
     if (msl_ucf_shield_drop_profile != MSL_UCF_SHIELD_DROP_084) {
         // refs/slippi-ssbm-asm/External/UCF 0.8/Logic/UCF SD.asm: the float
         // rim test, then the tilt timer, then the -0.8 floor; no platform
@@ -554,17 +566,27 @@ bool msl_ucf_pass_oos_stick_check(const Fighter* fp)
     // the mimic-driven Nana keeps GuardOn off the port's hot counter and
     // vanilla-passes a frame later).
     if (!msl_ucf_shield_drop_extended_enabled) {
-        return false;
+        // The preceding version of the hook at 0x8009A0B8 tests the
+        // current and previous processed stick, with no pad-buffer counter.
+        return msl_slippi_patch(MSL_PATCH_UCF_LEGACY_EXTENDED_DROP) &&
+               fp->x671_timer_lstick_tilt_y <= 3 &&
+               fp->input.lstick.y < -0.609375F &&
+               msl_ucf_is_rim_coord(fp->input.lstick) &&
+               fp->input.lstick1.y < -0.609375F &&
+               msl_ucf_is_rim_coord(fp->input.lstick1);
     }
     return msl_ucf_pad[fp->x618_player_id].sdrop_up_frames >= 2;
 }
 
 float msl_ucf_squatrv_threshold(const Fighter* fp, float vanilla_threshold)
 {
-    // Only the 0.84 bundle raises the release threshold for a one-frame
-    // rim input (UCF DBOOC SquatRv Fix.asm at 0x800D65EC).
-    if (fp->x670_timer_lstick_tilt_x < 1 &&
-        msl_ucf_shield_drop_profile != MSL_UCF_SHIELD_DROP_08 &&
+    // UCF DBOOC SquatRv Fix.asm at 0x800D65EC also shipped alongside the
+    // older dashback and spot-dodge hooks.
+    bool one_frame = fp->x670_timer_lstick_tilt_x < 1 &&
+                     (msl_ucf_shield_drop_profile != MSL_UCF_SHIELD_DROP_08 ||
+                      msl_slippi_patch(MSL_PATCH_UCF_SQUAT_REVERSE));
+    if ((one_frame || (fp->x670_timer_lstick_tilt_x < 2 &&
+                      msl_slippi_patch(MSL_PATCH_UCF_SQUAT_REVERSE_TWO_FRAMES))) &&
         msl_ucf_is_rim_coord(fp->input.lstick))
     {
         return 0.5900F;

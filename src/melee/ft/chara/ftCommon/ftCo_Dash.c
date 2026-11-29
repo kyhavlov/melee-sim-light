@@ -3,6 +3,8 @@
 #include <placeholder.h>
 #ifdef MSL_CORE_HOSTED
 #include <MetroTRK/intrinsics.h>
+#include <runtime/match.h>
+#include <runtime/wire.h>
 #endif
 
 #include "ft/fighter.h"
@@ -34,12 +36,21 @@ bool ftCo_Dash_CheckInput(Fighter_GObj* gobj)
 {
     Fighter* fp = gobj->user_data;
     float lsx_abs = fp->input.lstick.x;
+    int tilt_window = p_ftCommonData->x40;
     if (lsx_abs < 0.0F) {
         lsx_abs = -lsx_abs;
     }
 
+#ifdef MSL_CORE_HOSTED
+    // The recorded Gecko hook at GALE01 0x800CA0D0 extends the input window
+    // by one frame in SquatWait.
+    if (fp->motion_id == ftCo_MS_SquatWait &&
+        msl_slippi_patch(MSL_PATCH_CROUCH_DASH_WINDOW)) {
+        tilt_window = 3;
+    }
+#endif
     if ((lsx_abs >= p_ftCommonData->x3C) &&
-        ((int) fp->x670_timer_lstick_tilt_x < p_ftCommonData->x40))
+        ((int) fp->x670_timer_lstick_tilt_x < tilt_window))
     {
         if ((fp->input.lstick.x * fp->facing_dir) < 0.0F) {
             ftCo_Turn_Enter_Smash(gobj);

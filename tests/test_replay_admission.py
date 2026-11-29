@@ -36,6 +36,74 @@ def test_exact_recording_is_admissible():
     assert admission.capture_issues(game, raw) == []
 
 
+def test_team_attack_off_is_admissible(properties_only):
+    game, raw = read_game("replays/validation/doubles_recent/Game_20260704T205449.slpz")
+    assert game.start["is_teams"]
+    assert game.start["bitfield"][1] == 1
+    game.start["bitfield"][1] = 0
+    assert admission.capture_issues(game, raw) == []
+
+
+def test_cpu_can_omit_controller_fix(properties_only):
+    game, raw = read_game(VALID)
+    player = game.start["players"][1]
+    player["ucf"] = {"dash_back": None, "shield_drop": None}
+    assert "unsupported-settings" in admission.capture_issues(game, raw)
+    player.update(type="Cpu", cpu_level=5)
+    assert admission.capture_issues(game, raw) == []
+
+
+def test_legacy_final_destination_team_spawn_table():
+    _, raw = read_game(VALID)
+    codes = admission.gecko_codes(raw)
+    address = 0xC216E510
+    hook = codes[address]
+    table = admission.LEGACY_FD_SPAWN_TABLE
+    current = table[:40] + table[48:56] + table[40:48] + table[64:72] + table[56:64] + table[72:]
+    assert current in hook
+    assert not admission.slippi_patches(codes) & admission.PATCH_LEGACY_FD_TEAM_SPAWNS
+    codes[address] = hook.replace(current, table)
+    assert admission.slippi_patches(codes) & admission.PATCH_LEGACY_FD_TEAM_SPAWNS
+
+
+def test_stadium_preload_hook_is_scoped_to_stadium():
+    codes = {0xC21D45EC: b"\xc2\x1d\x45\xec"}
+    assert not admission.slippi_patches(codes, stage_id=32) & admission.PATCH_STADIUM_PRELOAD
+    with pytest.raises(ValueError, match="unsupported-stadium-preload-patch"):
+        admission.slippi_patches(codes, stage_id=3)
+
+
+@pytest.mark.parametrize("address,patch,reason", [
+    (0xC216E774,
+     "c216e7740000000738600002987f000b4800001d7c8802a680640000907f002080640004"
+     "907f0024480000104e800021ffffffffffffffffc022a8c84bb0640c", "custom-item-spawns"),
+    (0xC216E750,
+     "c216e7500000000c3e20804882319d305631443e2c110202418200388a2dafa02c110000"
+     "4182003c2c110001418200343e20804882319d305631443e2c110208418200102c11010e"
+     "41820008480000143a4000023e8080486294053b9a5400003c8080174bb04820", "custom-item-spawns"),
+    (0xC216E750,
+     "c216e750000000087c741b783abf00603ac000001ef600247c75ba143d80801b618c9060"
+     "7d8903a64e8004212c1600034182000c3ad600014bffffdc7e83a3783c8080174bb04278", "giant-mode"),
+])
+def test_vs_override_applies_after_game_start(properties_only, address, patch, reason):
+    game, raw = read_game(VALID)
+    codes = admission.gecko_codes(raw)
+    codes[address] = bytes.fromhex(patch)
+    assert game.start["item_spawn_frequency"] == -1
+    assert admission.capture_issues(game, raw, codes=codes) == [reason]
+
+
+def test_custom_samus_charge_requires_samus(properties_only):
+    game, raw = read_game(VALID)
+    assert all(player["character"] != 16 for player in game.start["players"])
+    codes = admission.gecko_codes(raw)
+    codes[0x04128660] = bytes.fromhex("0412866081e4009c")
+    codes[0x04128664] = bytes.fromhex("0412866491e32230")
+    assert admission.capture_issues(game, raw, codes=codes) == []
+    game.start["players"][0]["character"] = 16
+    assert admission.capture_issues(game, raw, codes=codes) == ["custom-samus-charge"]
+
+
 @pytest.mark.parametrize("name,reason", [
     ("replays/validation/aggregate_recent/HungryImportantSnake.slpz", "vanilla-magnifier"),
     ("replays/validation/marios/64303_master-platinum-f57bf677ef721a6e844c0398.slpz", "missing-recorded-inputs"),
@@ -251,9 +319,10 @@ def test_custom_timer_requires_an_independent_end_before_expiry(properties_only,
     assert "unsupported-settings" in admission.capture_issues(game, raw)
 
 
-def test_custom_online_timeout_requires_the_clock_expiry_frame(properties_only):
+@pytest.mark.parametrize("scene", [2, 8, 14])
+def test_custom_timeout_requires_the_clock_expiry_frame(properties_only, scene):
     game, raw = read_game(VALID)
-    game.start["scene"] = {"major": 8}
+    game.start["scene"] = {"major": scene}
     game.start["timer"] = 30
     game.end = {"method": "Time"}
     game.metadata.pop("lastFrame", None)

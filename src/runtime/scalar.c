@@ -1276,6 +1276,13 @@ static int match_construct(MslCoreMatch* match,
     for (i = 0; i < match->config.num_players; ++i) {
         int slot = match->source_slots[i];
         int spawn_order = neutral_spawn_order(match, i);
+        if (neutral_spawns && match->config.is_teams &&
+            match->config.stage_id == MSL_CORE_STAGE_FINAL_DESTINATION &&
+            (match->config.stage_flags & MSL_STAGE_FD_LEGACY_TEAM_SPAWNS))
+        {
+            // Slippi NeutralSpawn.asm before caf7fa3 reverses each pair.
+            spawn_order ^= 1;
+        }
         const Vec3* spawn = match->config.is_teams
                                 ? &spec->teams_spawn[spawn_order]
                                 : &spec->singles_spawn[spawn_order];

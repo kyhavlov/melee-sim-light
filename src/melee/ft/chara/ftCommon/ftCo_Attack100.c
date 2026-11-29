@@ -35,6 +35,7 @@
 #include <math.h>
 #ifdef MSL_CORE_HOSTED
 #include <MetroTRK/intrinsics.h>
+#include "runtime/wire.h"
 #endif
 #include <baselib/gobj.h>
 #include "runtime/match.h"
@@ -2394,11 +2395,19 @@ void fn_800DA8E4(Fighter_GObj* gobj, Fighter_GObj* victim_gobj, s32 arg2)
         ftCommon_InitGrab(fp, 0, (fp->dmg.x1830_percent * cd->x368) + s3);
 #endif
     }
-    fp->mv.ca.specials.grav = 0.0f;
+    f32 anim_start = 0.0f;
+#ifdef MSL_CORE_HOSTED
+    // The old anti-wobble hook replaces the zero load at 800DA9DC,
+    // leaving InitGrab's timer in f1 for these writes and the animation.
+    if (msl_slippi_patch(MSL_PATCH_LEGACY_CAPTURE_START)) {
+        anim_start = fp->grab_timer;
+    }
+#endif
+    fp->mv.ca.specials.grav = anim_start;
     fp->mv._[0xC] = 0;
-    fp->mv.ca.speciallw.friction = 0.0f;
+    fp->mv.ca.speciallw.friction = anim_start;
     fp->mv.ca.speciallw.x4 = 0;
-    Fighter_ChangeMotionState(gobj, arg2, 0, 0.0f, 1.0f, 0.0f, NULL);
+    Fighter_ChangeMotionState(gobj, arg2, 0, anim_start, 1.0f, anim_start, NULL);
     ftAnim_8006EBA4(gobj);
     ftCommon_8007E2FC(gobj);
     ftCommon_8007E2F4(fp, 0x1FF);

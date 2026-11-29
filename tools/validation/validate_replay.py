@@ -385,7 +385,7 @@ def validate_one(
             ucf_shield_drop_084_enabled=ucf_shield_drop_084_enabled,
             runner_stdin=runner.stdin_fd if runner is not None else -1,
             runner_stdout=runner.stdout_fd if runner is not None else -1,
-            slippi_patches=slippi_patches(codes),
+            slippi_patches=slippi_patches(codes, stage_id=game.start["stage"]),
             jit_arithmetic=1 if jit_arithmetic == "split-fma" else 0,
             stored_expected=stored,
             whispy_dead_fighter_fix=whispy_patch(codes),

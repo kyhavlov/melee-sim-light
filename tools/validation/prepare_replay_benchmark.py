@@ -24,7 +24,7 @@ from tools.validation.slpz import replay_path_for_peppi
 
 FORMAT_VERSION = 10
 # Export semantics can change without changing the tape layout.
-CACHE_VERSION = 9
+CACHE_VERSION = 10
 DEFAULT_SUITE = ROOT / "replays/suites/melee_core_aggregate.json"
 DEFAULT_OUTPUT = ROOT / "build/melee_core/benchmark/cases.tsv"
 
@@ -127,7 +127,7 @@ def prepare(args: argparse.Namespace) -> None:
                         ucf_shield_drop_extended_enabled=case.ucf_shield_drop_extended_enabled,
                         ucf_shield_drop_084_enabled=case.ucf_shield_drop_084_enabled,
                         fnmsubs_profile=case.fnmsubs_profile,
-                        slippi_patches=slippi_patches(codes),
+                        slippi_patches=slippi_patches(codes, stage_id=game.start["stage"]),
                         jit_arithmetic=1 if case.jit_arithmetic == "split-fma" else 0,
                         whispy_dead_fighter_fix=whispy,
                     )
