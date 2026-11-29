@@ -7,7 +7,7 @@
 
 enum {
   MSL_REGEN_FIGHTERS = 8,
-  MSL_REGEN_FIGHTER_BYTES = 12, // Two instance IDs and eight stored-state bytes.
+  MSL_REGEN_FIGHTER_BYTES = 20, // Hitlag, animation index, two instance IDs and stored state.
   MSL_REGEN_FRAME_BYTES = 1 + MSL_REGEN_FIGHTERS * MSL_REGEN_FIGHTER_BYTES,
 };
 

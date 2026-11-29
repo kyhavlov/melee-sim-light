@@ -648,8 +648,8 @@ static int msl_set_slippi_patches(ReplayView* replay, int patches) {
   return 0;
 }
 
-static int load_post_fields(ArrowNode post, ReplayPlayer* player, char* error,
-                            size_t error_size) {
+static int load_post_fields(ArrowNode post, ReplayPlayer* player, int compare_stored,
+                            char* error, size_t error_size) {
   ArrowNode node;
   ArrowNode flags;
   ArrowNode velocities;
@@ -677,12 +677,31 @@ static int load_post_fields(ArrowNode post, ReplayPlayer* player, char* error,
   FIELD(post, "jumps", "C", player->jumps);
   FIELD(post, "l_cancel", "C", player->l_cancel);
   FIELD(post, "hurtbox_state", "C", player->hurtbox);
-  FIELD(post, "hitlag", "f", player->hitlag);
   FIELD(post, "misc_as", "f", player->misc_as);
-  FIELD(post, "animation_index", "I", player->animation_index);
   {
     ArrowNode value;
-    int present = node_child_optional(post, "last_hit_by_instance", &value, error, error_size);
+    // Older captures can predate hitlag or the animation index. Regeneration
+    // fills in those fields after comparing the fields the capture contains.
+    int present = node_child_optional(post, "hitlag", &value, error, error_size);
+    if (present < 0 ||
+        (present != 0 && primitive_from_node(value, "f", &player->hitlag, error, error_size) != 0)) {
+      return -1;
+    }
+    if (present == 0 && !compare_stored) {
+      snprintf(error, error_size, "missing Arrow field hitlag");
+      return -1;
+    }
+    present = node_child_optional(post, "animation_index", &value, error, error_size);
+    if (present < 0 ||
+        (present != 0 && primitive_from_node(value, "I", &player->animation_index,
+                                             error, error_size) != 0)) {
+      return -1;
+    }
+    if (present == 0 && !compare_stored) {
+      snprintf(error, error_size, "missing Arrow field animation_index");
+      return -1;
+    }
+    present = node_child_optional(post, "last_hit_by_instance", &value, error, error_size);
     if (present < 0) {
       return -1;
     }
@@ -736,7 +755,7 @@ static int load_screen_ko_input(ArrowNode pre, ReplayPlayer* player, char* error
 
 static int load_player(ArrowNode ports, int port_1based, ReplayPlayer* player,
                        ReplayPlayer* follower, uint8_t* has_follower,
-                       int recorded_follower_inputs, int legacy_screen_ko,
+                       int recorded_follower_inputs, int compare_stored, int legacy_screen_ko,
                        int playback_spawn, char* error, size_t error_size) {
   char port_name[3] = {'P', (char)('0' + port_1based), '\0'};
   ArrowNode port;
@@ -834,7 +853,7 @@ static int load_player(ArrowNode ports, int port_1based, ReplayPlayer* player,
   }
   FIELD(node, "l", "f", player->trigger_l);
   FIELD(node, "r", "f", player->trigger_r);
-  if (load_post_fields(post, player, error, error_size) != 0) {
+  if (load_post_fields(post, player, compare_stored, error, error_size) != 0) {
     return -1;
   }
 
@@ -848,7 +867,7 @@ static int load_player(ArrowNode ports, int port_1based, ReplayPlayer* player,
     if (present != 0) {
       ArrowNode follower_post;
       if (node_child(follower_node, "post", &follower_post, error, error_size) != 0 ||
-          load_post_fields(follower_post, follower, error, error_size) != 0) {
+          load_post_fields(follower_post, follower, compare_stored, error, error_size) != 0) {
         return -1;
       }
       if (legacy_screen_ko &&
@@ -986,7 +1005,8 @@ static int load_stage_events(ArrowNode frames, ReplayView* replay, char* error, 
   return 0;
 }
 
-static int load_replay(ArrowNode frames, ReplayView* replay, char* error, size_t error_size) {
+static int load_replay(ArrowNode frames, ReplayView* replay, int compare_stored,
+                       char* error, size_t error_size) {
   ArrowNode ports;
   ArrowNode start;
   ArrowNode items;
@@ -1016,7 +1036,7 @@ static int load_replay(ArrowNode frames, ReplayView* replay, char* error, size_t
   for (i = 0; i < replay->num_players; ++i) {
     if (load_player(ports, replay->port_1based[i], &replay->players[i], &replay->followers[i],
                     &replay->has_follower[i], replay->recorded_follower_inputs &&
-                    !replay->cpu_level[i], replay->legacy_screen_ko,
+                    !replay->cpu_level[i], compare_stored, replay->legacy_screen_ko,
                     playback_spawn, error, error_size) != 0) {
       return -1;
     }
@@ -1440,13 +1460,17 @@ static void build_expected(const ReplayView* replay, const FrameRows* rows, int6
     expected->stocks[player] = get_u8(&src->stocks, player_raw);
     expected->percent[player] = get_f32(&src->percent, player_raw);
     expected->shield_hp[player] = get_f32(&src->shield, player_raw);
-    expected->hitlag[player] = frame_u16(get_f32(&src->hitlag, player_raw));
+    if (src->hitlag.data != NULL) {
+      expected->hitlag[player] = frame_u16(get_f32(&src->hitlag, player_raw));
+    }
     expected->hitstun[player] =
         (flags3 & 0x02U) != 0 ? frame_u16(get_f32(&src->misc_as, player_raw)) : 0;
     expected->l_cancel[player] = get_u8(&src->l_cancel, player_raw);
     expected->hurtbox_state[player] = get_u8(&src->hurtbox, player_raw);
     expected->ground_id[player] = get_u16(&src->ground, player_raw);
-    expected->animation_index[player] = get_u32(&src->animation_index, player_raw);
+    if (src->animation_index.data != NULL) {
+      expected->animation_index[player] = get_u32(&src->animation_index, player_raw);
+    }
     if (src->instance_hit_by_present) {
       expected->instance_hit_by[player] = get_u16(&src->instance_hit_by, player_raw);
     }
@@ -1485,13 +1509,17 @@ static void build_expected(const ReplayView* replay, const FrameRows* rows, int6
     expected->follower_stocks[player] = get_u8(&src->stocks, follower_raw);
     expected->follower_percent[player] = get_f32(&src->percent, follower_raw);
     expected->follower_shield_hp[player] = get_f32(&src->shield, follower_raw);
-    expected->follower_hitlag[player] = frame_u16(get_f32(&src->hitlag, follower_raw));
+    if (src->hitlag.data != NULL) {
+      expected->follower_hitlag[player] = frame_u16(get_f32(&src->hitlag, follower_raw));
+    }
     expected->follower_hitstun[player] =
         (flags3 & 0x02U) != 0 ? frame_u16(get_f32(&src->misc_as, follower_raw)) : 0;
     expected->follower_l_cancel[player] = get_u8(&src->l_cancel, follower_raw);
     expected->follower_hurtbox_state[player] = get_u8(&src->hurtbox, follower_raw);
     expected->follower_ground_id[player] = get_u16(&src->ground, follower_raw);
-    expected->follower_animation_index[player] = get_u32(&src->animation_index, follower_raw);
+    if (src->animation_index.data != NULL) {
+      expected->follower_animation_index[player] = get_u32(&src->animation_index, follower_raw);
+    }
     if (src->instance_hit_by_present) {
       expected->follower_instance_hit_by[player] = get_u16(&src->instance_hit_by, follower_raw);
     }
@@ -2210,14 +2238,22 @@ static int compare_row(StreamState* state, int64_t logical_pos, const MslCoreCom
                                                    player] == 0)) {
           continue;
         }
-        if ((spec->offset == offsetof(MslCoreCompare, follower_instance_hit_by) &&
+        if ((spec->offset == offsetof(MslCoreCompare, follower_hitlag) &&
+             replay->followers[player].hitlag.data == NULL) ||
+            (spec->offset == offsetof(MslCoreCompare, follower_animation_index) &&
+             replay->followers[player].animation_index.data == NULL) ||
+            (spec->offset == offsetof(MslCoreCompare, follower_instance_hit_by) &&
              !replay->followers[player].instance_hit_by_present) ||
             (spec->offset == offsetof(MslCoreCompare, follower_instance_id) &&
              !replay->followers[player].instance_id_present)) {
           continue;
         }
       } else if (player >= 0 && player < replay->num_players &&
-                 ((spec->offset == offsetof(MslCoreCompare, instance_hit_by) &&
+                 ((spec->offset == offsetof(MslCoreCompare, hitlag) &&
+                   replay->players[player].hitlag.data == NULL) ||
+                  (spec->offset == offsetof(MslCoreCompare, animation_index) &&
+                   replay->players[player].animation_index.data == NULL) ||
+                  (spec->offset == offsetof(MslCoreCompare, instance_hit_by) &&
                    !replay->players[player].instance_hit_by_present) ||
                   (spec->offset == offsetof(MslCoreCompare, instance_id) &&
                    !replay->players[player].instance_id_present))) {
@@ -2423,19 +2459,33 @@ static void msl_capture_replay_frame(StreamState* state, int64_t pos) {
       int slot = MSL_CORE_MAX_PLAYERS * follower + player;
       int port_slot = MSL_CORE_MAX_PLAYERS * follower + state->replay->port_1based[player] - 1;
       uint8_t* dest = frame + 1 + port_slot * MSL_REGEN_FIGHTER_BYTES;
+      uint32_t animation = msl_core_get_le32(follower ? &row->follower_animation_index[player]
+                                                       : &row->animation_index[player]);
       uint16_t hit_by = msl_core_get_le16(follower ? &row->follower_instance_hit_by[player]
                                                    : &row->instance_hit_by[player]);
       uint16_t instance = msl_core_get_le16(follower ? &row->follower_instance_id[player]
                                                      : &row->instance_id[player]);
+      float hitlag = msl_core_get_le16(follower ? &row->follower_hitlag[player] : &row->hitlag[player]);
+      uint32_t hitlag_bits;
+      memcpy(&hitlag_bits, &hitlag, sizeof(hitlag_bits));
       const uint8_t* source = stored + sizeof(MslObservationStored) * slot;
       frame[0] |= (uint8_t)(1U << port_slot);
-      dest[0] = (uint8_t)(hit_by >> 8);
-      dest[1] = (uint8_t)hit_by;
-      dest[2] = (uint8_t)(instance >> 8);
-      dest[3] = (uint8_t)instance;
-      memcpy(dest + 4, source, 4);
+      dest[0] = (uint8_t)(hitlag_bits >> 24);
+      dest[1] = (uint8_t)(hitlag_bits >> 16);
+      dest[2] = (uint8_t)(hitlag_bits >> 8);
+      dest[3] = (uint8_t)hitlag_bits;
+      dest += sizeof(hitlag_bits);
+      dest[0] = (uint8_t)(animation >> 24);
+      dest[1] = (uint8_t)(animation >> 16);
+      dest[2] = (uint8_t)(animation >> 8);
+      dest[3] = (uint8_t)animation;
+      dest[4] = (uint8_t)(hit_by >> 8);
+      dest[5] = (uint8_t)hit_by;
+      dest[6] = (uint8_t)(instance >> 8);
+      dest[7] = (uint8_t)instance;
+      memcpy(dest + 8, source, 4);
       for (int byte = 0; byte < 4; ++byte) {
-        dest[8 + byte] = source[7 - byte];
+        dest[12 + byte] = source[7 - byte];
       }
     }
   }
@@ -3373,7 +3423,8 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
   }
   frames.schema = schema;
   frames.array = array;
-  if (load_replay(frames, &replay, error, sizeof(error)) != 0 ||
+  if (load_replay(frames, &replay, regenerate_size != 0 || stored_expected_size != 0,
+                  error, sizeof(error)) != 0 ||
       build_finalized_rows(&replay, &rows, finalized_through, error, sizeof(error)) != 0 ||
       build_match_config(&replay, &rows, ucf_cardinals_1_0_enabled, ucf_shield_sdi_enabled,
                          ucf_sdi_enabled, ucf_shield_drop_extended_enabled,
@@ -3589,7 +3640,7 @@ static PyObject* write_benchmark_case(PyObject* self, PyObject* args, PyObject* 
   }
   frames.schema = schema;
   frames.array = array;
-  if (load_replay(frames, &replay, error, sizeof(error)) != 0 ||
+  if (load_replay(frames, &replay, 0, error, sizeof(error)) != 0 ||
       build_finalized_rows(&replay, &rows, INT32_MAX, error, sizeof(error)) != 0 ||
       build_match_config(&replay, &rows, ucf_cardinals_1_0_enabled, ucf_shield_sdi_enabled,
                          ucf_sdi_enabled, ucf_shield_drop_extended_enabled,

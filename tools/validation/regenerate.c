@@ -11,6 +11,8 @@ enum {
   MSL_SLP_END = 0x39,
   MSL_SLP_FRAME_START = 0x3A,
   MSL_SLP_FRAME_END = 0x3C,
+  MSL_SLP_HITLAG_OFFSET = 0x49,
+  MSL_SLP_ANIMATION_OFFSET = 0x4D,
   MSL_SLP_INSTANCE_OFFSET = 0x51,
   MSL_SLP_STORED_OFFSET = 0x55,
   MSL_SLP_STORED_END = 0x5D,
@@ -129,7 +131,9 @@ PyObject* msl_regenerate_slp(const uint8_t* raw, Py_ssize_t raw_size,
     }
   }
   size_t post_bytes = 1 + sizes[MSL_SLP_POST];
-  if (post_bytes < MSL_SLP_STORED_END && post_bytes != MSL_SLP_INSTANCE_OFFSET &&
+  if (post_bytes < MSL_SLP_STORED_END && post_bytes != MSL_SLP_HITLAG_OFFSET &&
+      post_bytes != MSL_SLP_ANIMATION_OFFSET &&
+      post_bytes != MSL_SLP_INSTANCE_OFFSET &&
       post_bytes != MSL_SLP_STORED_OFFSET) {
     PyErr_SetString(PyExc_ValueError, "unsupported legacy Slippi post-frame size");
     return NULL;

@@ -14,6 +14,22 @@ def _replace_fields(array, **fields):
                                       mask=array.is_null())
 
 
+def msl_has_placeholder_cstick(frames, ports):
+    recorded = frames.field("ports")
+    varied = False
+    for port in ports:
+        if port not in recorded.type.names:
+            return False
+        pre = recorded.field(port).field("leader").field("pre")
+        cstick = pre.field("cstick")
+        for axis in ("x", "y"):
+            name = f"raw_analog_cstick_{axis}"
+            if name not in pre.type.names or np.any(pre.field(name).drop_null().to_numpy()):
+                return False
+            varied |= bool(np.any(cstick.field(axis).drop_null().to_numpy()))
+    return varied
+
+
 @dataclass
 class Stick:
     leader: pa.StructArray

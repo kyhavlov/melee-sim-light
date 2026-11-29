@@ -21,21 +21,29 @@ from pathlib import Path
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 from peppi_py import _read_slippi
+import pyarrow.compute as pc
 
 from tools.validation import validate_replay as validation
 from tools.validation.admission import (
     PATCH_FD_BACKGROUND_FROZEN,
+    PATCH_STADIUM_PRELOAD,
     REPLAY_PLATFORMS,
+    SCREEN_KO_FREEZE_HOOKS,
     capture_issues,
+    has_legacy_online_scene,
+    has_playback_stadium_preload,
+    has_starting_stock_override,
     has_ucf_084_cardinals,
-    is_ucf_08,
+    has_unfrozen_screen_ko,
+    legacy_stadium_monitor_view,
+    legacy_ucf_profile,
     replay_events,
     slippi_patches,
     stadium_is_frozen,
     whispy_patch,
 )
 from tools.validation.deflate_zip import DeflateZipFile, deflate_member
-from tools.validation.reconstruct_cstick import CStickRecovery
+from tools.validation.reconstruct_cstick import CStickRecovery, msl_has_placeholder_cstick
 from tools.validation.slpz import decompress_slpz
 from tools.validation.stored import POST_FRAME, STORED_END, STORED_OFFSET, _sizes, expected_stored
 
@@ -43,9 +51,16 @@ from tools.validation.stored import POST_FRAME, STORED_END, STORED_OFFSET, _size
 REPLAY_SUFFIXES = (".slp", ".slp.gz", ".slpz", ".slpz.gz")
 SLIPPI_FINAL_DESTINATION = 32
 SLIPPI_ICE_CLIMBERS = 14
+SLIPPI_SAMUS = 16
 SLIPPI_DAMAGE_FLY_ROLL = "91"
+SLIPPI_SAMUS_AIR_CATCH_HIT = 358
 DEFAULT_COMPRESSION_LEVEL = 5
 WORKERS_PER_PROCESS = 8
+
+
+def _legacy_netplay_layout(raw: bytes, sizes: list[int], start: int) -> bool:
+    return (raw[start:start + 5] == b"\x36\x03\x06\x00\x00"
+            and sizes[0x36] == 0x1A2 and sizes[0x38] == 0x48 and sizes[0x3C] == 4)
 
 
 def _decode_member(archive: ZipFile, member: ZipInfo) -> tuple[str, bytes]:
@@ -66,14 +81,19 @@ def _finalized_prefix(raw: bytes, *, through: int | None = None) -> bytes:
         sizes, count = _sizes(raw)
     except ValueError:
         return raw
-    unclosed = int.from_bytes(raw[11:15], "big") == 0
+    declared_length = int.from_bytes(raw[11:15], "big")
+    unclosed = declared_length == 0
+    interrupted = unclosed or 15 + declared_length > len(raw)
     pos = 17 + 3 * count
+    legacy_bookend = unclosed and through is None and _legacy_netplay_layout(raw, sizes, pos)
     end = 0
     while pos < len(raw):
         event = raw[pos]
         size = sizes[event]
         next_pos = pos + 1 + size
         if not size:
+            if unclosed and end and event == 0 and not raw[pos:].strip(b"\x00"):
+                break
             return raw
         if next_pos > len(raw):
             break
@@ -83,9 +103,12 @@ def _finalized_prefix(raw: bytes, *, through: int | None = None) -> bytes:
                 raw = raw[:pos + 5] + struct.pack(">i", through) + raw[pos + 9:next_pos]
                 end = next_pos
                 break
-            if (unclosed and -123 < finalized <= frame) or (next_pos == len(raw) and frame == finalized):
+            if ((interrupted and -123 < finalized <= frame) or
+                    (next_pos == len(raw) and frame == finalized)):
                 end = next_pos
-        elif unclosed and event == 0x39 and end == pos:
+        elif event == 0x3C and legacy_bookend:
+            end = next_pos
+        elif interrupted and event == 0x39 and end == pos:
             end = next_pos
         pos = next_pos
     if not end:
@@ -108,10 +131,90 @@ def _collapse_duplicate_endings(raw: bytes, endings: list[int], size: int) -> by
     return raw[:11] + struct.pack(">I", length) + b"".join(parts)
 
 
+def _upgrade_legacy_netplay(raw: bytes, sizes: list[int], start: int, *, prefix=False) -> bytes:
+    """Give a 3.6 online capture the 3.7 event layout."""
+    end = 15 + int.from_bytes(raw[11:15], "big")
+    out = bytearray(raw[:start])
+    for pos in range(17, start, 3):
+        if out[pos] == 0x36:
+            out[pos + 2] += 2
+        elif out[pos] == 0x3C:
+            out[pos + 2] += 4
+    previous = None
+    pos = start
+    while pos < end:
+        command = raw[pos]
+        next_pos = pos + sizes[command] + 1
+        out.extend(raw[pos:next_pos])
+        if command == 0x36:
+            out.extend(b"\x02\x08")
+        elif command == 0x3C:
+            # The native writer keeps only the validated final occurrence.
+            out.extend(raw[pos + 1:next_pos])
+        elif command == 0x39 and (previous != 0x3C or next_pos != end):
+            return raw
+        previous = command
+        pos = next_pos
+    if previous == 0x3C and prefix:
+        # Before 67f83e0, Frame Bookend omitted the finalized frame. The
+        # online code could roll back at most seven frames (Online/Online.s).
+        last_frame = struct.unpack_from(">i", out, len(out) - 4)[0]
+        if last_frame - 7 <= -123:
+            return raw
+        struct.pack_into(">i", out, len(out) - 4, last_frame - 7)
+    elif previous != 0x39:
+        return raw
+    out[start + 2] = 7
+    struct.pack_into(">I", out, 11, len(out) - 15)
+    out.extend(raw[end:])
+    return bytes(out)
+
+
+def _collapse_duplicate_gecko_packets(raw: bytes) -> bytes:
+    """Remove an in-order retransmission of split Gecko packets."""
+    sizes, count = _sizes(raw)
+    end = 15 + int.from_bytes(raw[11:15], "big")
+    position = 17 + 3 * count
+    seen = {}
+    last_repeat = -1
+    complete = False
+    parts = []
+    kept_start = 15
+    while position < end:
+        command = raw[position]
+        next_position = position + sizes[command] + 1
+        if command == 0x10 and raw[next_position - 2] == 0x3D:
+            packet = raw[position:next_position]
+            index = seen.get(packet)
+            if index is None:
+                if complete:
+                    return raw
+                seen[packet] = len(seen)
+                complete = packet[-1] == 1
+            else:
+                if index <= last_repeat:
+                    return raw
+                last_repeat = index
+                parts.append(raw[kept_start:position])
+                kept_start = next_position
+        position = next_position
+    if not complete or not parts or last_repeat != len(seen) - 1:
+        return raw
+    parts.append(raw[kept_start:end])
+    stream = b"".join(parts)
+    return raw[:11] + struct.pack(">I", len(stream)) + stream + raw[end:]
+
+
 def _read_replay_events(raw: bytes):
     try:
         return raw, *replay_events(raw)
-    except ValueError:
+    except ValueError as exc:
+        # Spectator streams can include a second copy of the same packet
+        # sequence interleaved with the first. Check the repaired stream too.
+        if str(exc) == "truncated Gecko block":
+            repaired = _collapse_duplicate_gecko_packets(raw)
+            if repaired is not raw:
+                return repaired, *replay_events(repaired)
         declared_end = 15 + int.from_bytes(raw[11:15], "big")
         metadata_start = raw.find(b"U\x08metadata{", 15)
         if not 15 <= metadata_start < declared_end:
@@ -122,6 +225,28 @@ def _read_replay_events(raw: bytes):
             raise
         # The declared event stream ran into the metadata after Game End.
         return repaired, codes, bookend, endings
+
+
+def _read_replay(raw: bytes):
+    with tempfile.NamedTemporaryFile(suffix=".slp") as source:
+        source.write(raw)
+        source.flush()
+        try:
+            return _read_slippi(source.name, False)
+        except (OSError, ValueError):
+            # Peppi expects the root to close after metadata. Replay notes
+            # can follow it as a separate root object, which we keep in output.
+            end = 15 + int.from_bytes(raw[11:15], "big")
+            if not raw.startswith(b"U\x08metadata{", end) or not raw.endswith(b"}}"):
+                raise
+            notes = raw.rfind(b"}U\x05notes{", end)
+            if notes < 0:
+                raise
+            source.seek(notes + 1)
+            source.write(b"}")
+            source.truncate()
+            source.flush()
+            return _read_slippi(source.name, False)
 
 
 def _trim_last_frame(raw: bytes, last_frame: int | None, through: int) -> bytes:
@@ -162,16 +287,166 @@ def _regenerate_member(archive, member, native, pool, timeout, relaxed_floats,
                               include_finalized_prefixes)
 
 
+def _fnmsubs_retry(detail, online, played_on):
+    field = detail.get("field", "").partition("[")[0].removeprefix("follower_")
+    if field not in ("speed_x_attack", "speed_y_attack"):
+        return None, False
+    signed_zero = {detail["expected"], detail["actual"]} == {
+        "0 (0x00000000)", "-0 (0x80000000)"
+    }
+    if online:
+        return "retail", signed_zero
+    if played_on in ("dolphin", "mainline dolphin", "network") and signed_zero:
+        return "dolphin-legacy", True
+    return None, False
+
+
+def _has_fighter_input_mismatch(details):
+    return bool(details) and any(
+        row["frame"] == details[0]["frame"] and
+        row["field"].partition("[")[0] in ("action_id", "shield_hp")
+        for row in details
+    )
+
+
+def _position_mismatch_action(game, detail):
+    match = re.fullmatch(r"(follower_)?pos_[xy]\[([0-3])\]", detail.get("field", ""))
+    if not match:
+        return None
+    ports = sorted(player["port"] for player in game.start["players"])
+    role = "follower" if match[1] else "leader"
+    actor = game.frames.field("ports").field(ports[int(match[2])]).field(role)
+    actions = actor.field("post").field("state").filter(
+        pc.equal(game.frames.field("id"), detail["frame"])
+    ).drop_null()
+    return actions[-1].as_py() if len(actions) else None
+
+
+def _validate_replay_profiles(compare, game, codes, *, relaxed_floats, stored, missing_cstick,
+                              has_ice_climbers, played_on, playback_preload, patches,
+                              retail_camera, legacy_screen_ko, stadium_monitor_view):
+    scene = game.start.get("scene", {}).get("major")
+    online = scene == 8
+    stage = game.start["stage"]
+    teams = game.start["is_teams"]
+    relaxed_floats = relaxed_floats and not playback_preload
+    result, snaps = compare(relaxed_floats=relaxed_floats and not stored)
+    selected = result, snaps, {}
+
+    def attempt(**profile):
+        nonlocal selected
+        alternate, snaps = compare(**profile)
+        if alternate["pass"]:
+            selected = alternate, snaps, profile
+        return alternate
+
+    def passed():
+        return selected[0]["pass"]
+
+    if missing_cstick and not passed() and result["tolerated_values"]:
+        # A tolerated displacement can hide input reconstruction needed
+        # to reproduce a collision on the same frame.
+        attempt(relaxed_floats=False)
+    retry_fnmsubs = None
+    if not passed():
+        details = result["details"]
+        first = next(iter(details), {})
+        magnifier_detail, magnifier_fnmsubs = first, None
+        input_fnmsubs = None
+        field = first.get("field", "").partition("[")[0].removeprefix("follower_")
+        roll_mismatch = (field == "action_id" and
+                         SLIPPI_DAMAGE_FLY_ROLL in (first["expected"], first["actual"]))
+        retry_fnmsubs, signed_zero = _fnmsubs_retry(first, online, played_on)
+        if retry_fnmsubs is not None:
+            # The zero sign is recorded, but the scene alone cannot identify
+            # the JIT's fnmsubs behavior.
+            alternate = attempt(fnmsubs_profile=retry_fnmsubs,
+                                relaxed_floats=relaxed_floats and not stored and signed_zero)
+            if not alternate["pass"] and signed_zero:
+                magnifier_detail = next(iter(alternate["details"]), {})
+                magnifier_fnmsubs = retry_fnmsubs
+                if _has_fighter_input_mismatch(alternate["details"]):
+                    details = alternate["details"]
+                    input_fnmsubs = retry_fnmsubs
+        elif online and not stored and roll_mismatch:
+            # A fighter reseed can count earlier draws twice.
+            attempt(frame_start_rng=True, relaxed_floats=False)
+        if not passed() and playback_preload:
+            alternate = attempt(slippi_patches=patches | PATCH_STADIUM_PRELOAD, relaxed_floats=False)
+            if (not alternate["pass"] and stadium_monitor_view == "retail" and
+                    alternate["details"] and alternate["details"][0]["field"] == "stadium_state"):
+                # Old Playback did not preserve the source viewport hook.
+                attempt(slippi_patches=patches | PATCH_STADIUM_PRELOAD,
+                        stadium_monitor_view="widescreen", relaxed_floats=False)
+        if (not passed() and online and not stored and stage == SLIPPI_FINAL_DESTINATION and
+                patches & PATCH_FD_BACKGROUND_FROZEN and (field == "animation_index" or roll_mismatch)):
+            # Historical Gecko lists can carry the freeze write while the
+            # capture uses the animated background's RNG.
+            attempt(slippi_patches=patches & ~PATCH_FD_BACKGROUND_FROZEN, relaxed_floats=False)
+        if not passed() and scene != 0x0E and _has_fighter_input_mismatch(details):
+            # Playback uses the recorded processed input, including Z and trigger.
+            alternate = attempt(recorded_leader_inputs=True, fnmsubs_profile=input_fnmsubs,
+                                relaxed_floats=False)
+            if not alternate["pass"] and input_fnmsubs is None:
+                input_fnmsubs, _ = _fnmsubs_retry(next(iter(alternate["details"]), {}), online, played_on)
+                if input_fnmsubs is not None:
+                    attempt(recorded_leader_inputs=True, fnmsubs_profile=input_fnmsubs,
+                            relaxed_floats=False)
+        if (not passed() and retail_camera and scene == 2 and
+                magnifier_detail.get("field", "").startswith("percent[")):
+            # Some offline recordings carry a stale visibility bit.
+            attempt(projected_magnifier_visibility=True, fnmsubs_profile=magnifier_fnmsubs,
+                    relaxed_floats=False)
+        if (not passed() and online and not stored and
+                any(player["character"] == SLIPPI_SAMUS for player in game.start["players"]) and
+                _position_mismatch_action(game, first) == SLIPPI_SAMUS_AIR_CATCH_HIT):
+            # Samus's grapple consumes RNG after the per-fighter callbacks.
+            attempt(recorded_leader_rng=True, relaxed_floats=False)
+
+    if not stored and has_ice_climbers and (not passed() or selected[0]["tolerated_values"]):
+        # Older Dolphin builds can split a double multiply-add in Nana's blend.
+        try:
+            split_fnmsubs = None
+            alternate = attempt(jit_arithmetic=1, relaxed_floats=False)
+            if retry_fnmsubs is not None and not alternate["pass"]:
+                split_fnmsubs = retry_fnmsubs
+                alternate = attempt(fnmsubs_profile=split_fnmsubs, jit_arithmetic=1,
+                                    relaxed_floats=False)
+            if not alternate["pass"] and playback_preload:
+                attempt(slippi_patches=patches | PATCH_STADIUM_PRELOAD, fnmsubs_profile=split_fnmsubs,
+                        jit_arithmetic=1, relaxed_floats=False)
+        except RuntimeError:
+            return *selected, False
+    if not passed() and teams:
+        # Stock sharing initializes CPU state before Playback restores the
+        # scheduler's seed.
+        attempt(stock_share_rng=True, relaxed_floats=relaxed_floats and not stored)
+    if (not passed() and retail_camera and not legacy_screen_ko and
+            _position_mismatch_action(game, first) in range(6, 11)):
+        monitor = legacy_stadium_monitor_view(codes) if stage == 3 else None
+        profile = dict(legacy_screen_ko=True, stadium_monitor_view=monitor, relaxed_floats=False)
+        if not attempt(**profile)["pass"] and teams:
+            attempt(stock_share_rng=True, **profile)
+    if not passed() and not stored and has_ice_climbers:
+        alternate = attempt(recorded_follower_inputs=True, relaxed_floats=relaxed_floats)
+        if not alternate["pass"] and retry_fnmsubs is not None:
+            attempt(recorded_follower_inputs=True, fnmsubs_profile=retry_fnmsubs, relaxed_floats=False)
+    if not passed() and stadium_monitor_view == "widescreen":
+        attempt(stadium_monitor_view="retail", relaxed_floats=False)
+    return *selected, True
+
+
 def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
                        include_finalized_prefixes):
     try:
         repaired_envelope = False
+        interrupted_envelope = False
         declared_length = int.from_bytes(raw[11:15], "big")
         if include_finalized_prefixes and (not declared_length or 15 + declared_length > len(raw)):
             repaired = _finalized_prefix(raw)
-            repaired_envelope = repaired is not raw
+            repaired_envelope = interrupted_envelope = repaired is not raw
             raw = repaired
-            if repaired_envelope and not declared_length:
+            if interrupted_envelope:
                 relaxed_floats = False
         try:
             repaired, codes, bookend, endings = _read_replay_events(raw)
@@ -179,14 +454,34 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
                 raw = repaired
                 repaired_envelope = True
                 relaxed_floats = False
-            sizes, _ = _sizes(raw)
+            sizes, count = _sizes(raw)
+            game_start = 17 + 3 * count
+            stage_event_version_normalized = (
+                raw[game_start:game_start + 5] == b"\x36\x03\x11\x00\x00"
+                and sizes[0x3A] == 12
+                and sizes[0x3F:0x42] == [9, 5, 8]
+            )
+            if stage_event_version_normalized:
+                # Some 3.17 captures already write the 3.18 Frame Start and
+                # stage events. Peppi selects their schema from Game Start.
+                raw = raw[:game_start + 2] + b"\x12" + raw[game_start + 3:]
             if len(endings) > 1:
                 raw = _collapse_duplicate_endings(raw, endings, sizes[0x39] + 1)
+            legacy_netplay_version_normalized = (
+                _legacy_netplay_layout(raw, sizes, game_start)
+                and has_legacy_online_scene(codes)
+            )
+            if legacy_netplay_version_normalized:
+                normalized = _upgrade_legacy_netplay(raw, sizes, game_start,
+                                                     prefix=include_finalized_prefixes and not endings)
+                if normalized is raw:
+                    return None, {"status": "unsupported", "reasons": ["incomplete-history"]}
+                raw = normalized
+                relaxed_floats = False
+                if not endings:
+                    _, bookend, _ = replay_events(raw)
             # Peppi stops at the first Game End. Give it the canonical ending.
-            with tempfile.NamedTemporaryFile(suffix=".slp") as source:
-                source.write(raw)
-                source.flush()
-                game = _read_slippi(source.name, False)
+            game = _read_replay(raw)
         except (OSError, ValueError) as exc:
             return None, {"status": "parse_failed", "error": str(exc)}
         except BaseException as exc:
@@ -195,7 +490,11 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
                 raise
             return None, {"status": "parse_failed", "error": str(exc)}
         post_size = sizes[POST_FRAME]
-        if post_size < STORED_END - 1 and post_size not in (0x50, STORED_OFFSET - 1):
+        # Backfilled replays retain the original version and use the exact
+        # stored-state layout. Older, longer payloads are custom extensions.
+        version = tuple(game.start["slippi"]["version"])
+        if ((post_size < STORED_END - 1 and post_size not in (0x48, 0x4C, 0x50, STORED_OFFSET - 1))
+                or (post_size > STORED_END - 1 and version < (3, 20, 0))):
             return None, {"status": "unsupported", "reasons": ["post-frame-layout"]}
         terminal_bookend = (
             bookend is not None and len(game.frames) > 0
@@ -203,37 +502,83 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
         )
         missing_end = game.end is None and terminal_bookend
         finalized_end = terminal_bookend and bookend[0] == bookend[1]
+        game_end = game.end or {}
+        player_quit = (game_end.get("method") == "NoContest" and
+                       any(player["port"] == game_end.get("lras_initiator")
+                           for player in game.start["players"]))
+        terminal_frame = bookend[1] if terminal_bookend else None
+        if (terminal_bookend and not finalized_end and game_end.get("method") == "Game" and
+                game.metadata.get("lastFrame") == bookend[0]):
+            # A recorded last-stock KO can end the game before the online
+            # acknowledgement catches up. Keep the ending attempt and omit
+            # only later frames from an earlier rollback attempt.
+            winner = _last_stock_winner(game, bookend[0])
+            if winner is not None and any(
+                    player["port"] == winner and player["placement"] == 0
+                    for player in game_end.get("players", ())):
+                terminal_frame = bookend[0]
         finalized_through = None
-        if (missing_end and include_finalized_prefixes) or (game.end is not None and finalized_end):
+        if ((missing_end and include_finalized_prefixes) or
+                (game.end is not None and terminal_bookend and terminal_frame == bookend[0])):
             last_published = int(game.frames.field("id").to_numpy(zero_copy_only=False).max())
-            if bookend[1] < last_published:
+            if terminal_frame < last_published:
                 # Rollback can leave speculative frames ahead of the last bookend.
-                finalized_through = bookend[1]
+                finalized_through = terminal_frame
         allow_missing_end = missing_end and (finalized_end or finalized_through is not None)
-        legacy = is_ucf_08(codes)
-        online = game.start.get("scene", {}).get("major") == 8
+        ucf_profile = legacy_ucf_profile(codes)
+        legacy = ucf_profile is not None
+        scene = game.start.get("scene", {}).get("major")
+        online = scene == 8
         # Slippi's 0x40-byte Pre-Frame payload includes raw main-stick Y but
         # predates raw C-stick X/Y (Slippi ASM c852afa).
-        missing_cstick = online and sizes[0x37] == 0x40 and has_ucf_084_cardinals(codes)
+        ports = [player["port"] for player in game.start["players"]]
+        missing_cstick = False
+        if has_ucf_084_cardinals(codes):
+            # Playback can publish zero raw C-stick bytes when its source
+            # replay only supplied the processed stick axes.
+            missing_cstick = sizes[0x37] == 0x40 or (
+                scene == 0x0E and msl_has_placeholder_cstick(game.frames, ports)
+            )
         played_on = game.metadata.get("playedOn")
         if played_on is None and online:
             # The netplay scene still identifies the profile without metadata.
             played_on = "network"
-        issues = capture_issues(game, raw, played_on=played_on, codes=codes, allow_ucf_08=True,
-                                allow_missing_cstick=missing_cstick,
-                                allow_missing_game_end=allow_missing_end,
-                                finalized_through=finalized_through)
+        has_ice_climbers = any(player["character"] == SLIPPI_ICE_CLIMBERS
+                              for player in game.start["players"])
+        retail_camera = (bool(codes) and 0xC206A880 not in codes and (
+            (scene == 2 and played_on in REPLAY_PLATFORMS)
+            or (scene == 0x0E and played_on == "mainline dolphin")
+        ))
+        admission = dict(played_on=played_on, codes=codes, allow_legacy_ucf=True,
+                         allow_missing_cstick=missing_cstick, allow_missing_game_end=allow_missing_end,
+                         allow_vanilla_magnifier=retail_camera,
+                         allow_unused_legacy_wobble=not has_ice_climbers)
+        issues = capture_issues(game, raw, **admission, finalized_through=finalized_through)
+        quit_prefix = (include_finalized_prefixes and "incomplete-history" in issues and
+                       player_quit and terminal_bookend and -123 < bookend[1] < bookend[0])
+        if quit_prefix:
+            # A quit can be written while the last few rollback frames are
+            # provisional. Keep the recorded quit and validate the confirmed prefix.
+            last_published = int(game.frames.field("id").to_numpy(zero_copy_only=False).max())
+            finalized_through = bookend[1]
+            issues = capture_issues(game, raw, **admission, finalized_through=finalized_through)
         # Transform can publish uninitialized L-cancel data. The native comparison
         # checks the recorded byte on every frame, including the transform.
         issues = [issue for issue in issues if issue != "uninitialized-transform-lcancel"]
-        # A known platform can still lack arithmetic provenance for the strict
-        # corpus. Regeneration may use a profile only if the full match is exact.
+        # An interrupted local recording can lose playedOn while retaining the
+        # netplay offscreen and screen-KO hooks in its checked Gecko list.
+        missing_platform = (played_on is None and interrupted_envelope and
+                            scene == 2 and 0xC206A880 in codes and
+                            all(hook in codes for hook in SCREEN_KO_FREEZE_HOOKS))
+        # A capture without arithmetic provenance must validate exactly.
         exact_arithmetic_retry = (issues == ["unestablished-arithmetic"] and
-                                  played_on in REPLAY_PLATFORMS)
+                                  (played_on in REPLAY_PLATFORMS or missing_platform))
         if issues and not exact_arithmetic_retry:
             return None, {"status": "unsupported", "reasons": issues}
         if exact_arithmetic_retry:
             relaxed_floats = False
+        if missing_platform:
+            played_on = "dolphin"
         winner = None
         if missing_end and finalized_end:
             if not repaired_envelope:
@@ -242,9 +587,23 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
                 return None, {"status": "unsupported", "reasons": ["missing-game-end"]}
         try:
             whispy = whispy_patch(codes)
+            legacy_screen_ko = has_unfrozen_screen_ko(codes) or (retail_camera and scene == 0x0E)
+            stadium_monitor_view = (legacy_stadium_monitor_view(codes)
+                                    if legacy_screen_ko and game.start["stage"] == 3 else None)
         except ValueError as exc:
             return None, {"status": "unsupported", "reasons": [str(exc)]}
         metadata = dict(game.metadata, playedOn=played_on)
+        start = game.start
+        starting_stocks = {}
+        if has_starting_stock_override(codes):
+            frame_ports = game.frames.field("ports")
+            stocks = {port: frame_ports.field(port).field("leader").field("post").field("stocks")[0].as_py()
+                      for port in ports}
+            if (all(count in range(1, 256) for count in stocks.values()) and
+                    any(stocks[p["port"]] != p["stocks"] for p in start["players"])):
+                starting_stocks = stocks
+                start = dict(start, players=[dict(p, stocks=stocks[p["port"]]) for p in start["players"]])
+                relaxed_floats = False
         last_frame = game.metadata.get("lastFrame")
         if finalized_through is not None:
             try:
@@ -260,6 +619,12 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
 
     runner = pool.acquire()
     try:
+        stadium_transformations = game.start["stage"] == 3 and not stadium_is_frozen(game.start, codes)
+        if (stadium_transformations and scene == 0x0E and retail_camera
+                and "stadium_transformation" in game.frames.type.names):
+            # Playback copies can lack the original freeze code. Their
+            # transformation stream still records any active transformation.
+            stadium_transformations = len(game.frames.field("stadium_transformation").values) > 0
         options = dict(
             qemu=str(validation.QEMU),
             sysroot=str(validation.SYSROOT),
@@ -267,18 +632,27 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
             data_dir=str(pool.data_dir),
             timeout=timeout,
             native=True,
-            stadium_transformations=(game.start["stage"] == 3 and not stadium_is_frozen(game.start, codes)),
-            ucf_cardinals_1_0_enabled=not legacy,
+            stadium_transformations=stadium_transformations,
+            # Playback copies can preserve the pre-cardinals UCF hooks. Their
+            # recorded processed axes already contain the original stick input.
+            ucf_cardinals_1_0_enabled=not legacy and (
+                scene != 0x0E or not codes or 0xC206B460 in codes
+            ),
             ucf_shield_sdi_enabled=not legacy,
             ucf_sdi_enabled=not legacy,
             ucf_shield_drop_extended_enabled=not legacy,
             ucf_shield_drop_084_enabled=not legacy,
             runner_stdin=runner.stdin_fd,
             runner_stdout=runner.stdout_fd,
-            slippi_patches=slippi_patches(codes),
+            slippi_patches=slippi_patches(codes, stage_id=game.start["stage"],
+                                         allow_unused_legacy_wobble=not has_ice_climbers),
             stored_expected=stored,
             regenerate_slp=b"" if stored and finalized_through is None else raw,
             whispy_dead_fighter_fix=whispy,
+            legacy_screen_ko=legacy_screen_ko,
+            stadium_monitor_view=stadium_monitor_view,
+            retail_camera=retail_camera,
+            brawl_offscreen_damage=(scene == 2 and played_on == "network" and 0xC206A880 in codes),
         )
         if finalized_through is not None:
             options["finalized_through"] = finalized_through
@@ -287,93 +661,25 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
             settings = options | profile
 
             def run(frames):
-                return native.validate_replay(frames, game.start, metadata, **settings)
+                return native.validate_replay(frames, start, metadata, **settings)
 
             if missing_cstick:
-                ports = [player["port"] for player in game.start["players"]]
                 return CStickRecovery(game.frames, ports).validate(run)
             return run(game.frames), 0
 
-        result, recovered_snaps = compare(relaxed_floats=relaxed_floats and not stored)
-        if missing_cstick and not result["pass"] and result["tolerated_values"]:
-            # A tolerated displacement can hide the input reconstruction
-            # needed to reproduce a collision on the same frame.
-            alternate, snaps = compare(relaxed_floats=False)
-            if alternate["pass"]:
-                result, recovered_snaps = alternate, snaps
-        retry_retail = False
-        retail_fnmsubs = False
-        frame_start_rng = False
-        animated_fd = False
-        if not result["pass"] and online:
-            first = next(iter(result["details"]), {})
-            field = first.get("field", "").partition("[")[0].removeprefix("follower_")
-            roll_mismatch = (field == "action_id" and
-                             SLIPPI_DAMAGE_FLY_ROLL in (first["expected"], first["actual"]))
-            retry_retail = field in ("speed_x_attack", "speed_y_attack")
-            if retry_retail:
-                # Netplay captures can use the retail zero sign on cancellation.
-                signed_zero = {first["expected"], first["actual"]} == {
-                    "0 (0x00000000)", "-0 (0x80000000)"
-                }
-                alternate, snaps = compare(fnmsubs_profile="retail",
-                                           relaxed_floats=relaxed_floats and not stored and signed_zero)
-                if alternate["pass"]:
-                    result, recovered_snaps = alternate, snaps
-                    retail_fnmsubs = True
-            elif not stored and roll_mismatch:
-                # Some netplay captures need the full RNG stream from the frame
-                # start. The extra fighter reseed can count earlier draws twice.
-                alternate, snaps = compare(frame_start_rng=True, relaxed_floats=False)
-                if alternate["pass"]:
-                    result, recovered_snaps = alternate, snaps
-                    frame_start_rng = True
-            patches = options["slippi_patches"]
-            if (not result["pass"] and not stored and
-                    game.start["stage"] == SLIPPI_FINAL_DESTINATION and
-                    patches & PATCH_FD_BACKGROUND_FROZEN and
-                    (field == "animation_index" or roll_mismatch)):
-                # Historical netplay Gecko lists can carry the freeze write
-                # while the capture uses the animated background's RNG.
-                alternate, snaps = compare(slippi_patches=patches & ~PATCH_FD_BACKGROUND_FROZEN,
-                                           relaxed_floats=False)
-                if alternate["pass"]:
-                    result, recovered_snaps = alternate, snaps
-                    animated_fd = True
-        split_fma = False
-        has_ice_climbers = any(player["character"] == SLIPPI_ICE_CLIMBERS
-                               for player in game.start["players"])
-        if not stored and has_ice_climbers and (not result["pass"] or result["tolerated_values"]):
-            # Older Dolphin builds can split a double multiply-add in Nana's
-            # position blend. Require an exact match across the entire replay.
-            try:
-                split_retail = False
-                alternate, snaps = compare(jit_arithmetic=1, relaxed_floats=False)
-                if retry_retail and not alternate["pass"]:
-                    alternate, snaps = compare(fnmsubs_profile="retail", jit_arithmetic=1,
-                                               relaxed_floats=False)
-                    split_retail = True
-            except RuntimeError:
-                pool.discard(runner)
-                runner = None
-            else:
-                if alternate["pass"]:
-                    result, recovered_snaps = alternate, snaps
-                    split_fma = True
-                    retail_fnmsubs = split_retail
-        stock_share_rng = False
-        recorded_follower_inputs = False
-        if (runner is not None and not stored and not result["pass"] and
-                has_ice_climbers and game.start["is_teams"]):
-            alternate, snaps = compare(stock_share_rng=True, relaxed_floats=False)
-            if alternate["pass"]:
-                result, recovered_snaps = alternate, snaps
-                stock_share_rng = True
-            else:
-                alternate, snaps = compare(recorded_follower_inputs=True, relaxed_floats=False)
-                if alternate["pass"]:
-                    result, recovered_snaps = alternate, snaps
-                    recorded_follower_inputs = True
+        playback_preload = (scene == 0x0E and stadium_transformations and
+                            has_playback_stadium_preload(codes))
+        patches = options["slippi_patches"]
+        result, recovered_snaps, profile, runner_usable = _validate_replay_profiles(
+            compare, game, codes, relaxed_floats=relaxed_floats, stored=bool(stored),
+            missing_cstick=missing_cstick, has_ice_climbers=has_ice_climbers,
+            played_on=played_on, playback_preload=playback_preload, patches=patches,
+            retail_camera=retail_camera, legacy_screen_ko=legacy_screen_ko,
+            stadium_monitor_view=stadium_monitor_view,
+        )
+        if not runner_usable:
+            pool.discard(runner)
+            runner = None
     except RuntimeError as exc:
         detail = pool.discard(runner)
         runner = None
@@ -381,27 +687,25 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
     except ValueError as exc:
         loss = re.fullmatch(r"active finalized frame (-?\d+) has no (P[1-4]) pre/post row",
                             str(exc))
-        game_end = game.end or {}
         if loss and include_finalized_prefixes and (
-            (repaired_envelope and not declared_length and missing_end)
-            or (finalized_end and game_end.get("method") == "NoContest"
-                and any(player["port"] == game_end.get("lras_initiator")
-                        for player in game.start["players"]))
+            (interrupted_envelope and missing_end)
+            or (terminal_bookend and player_quit)
         ):
             frame, port = int(loss[1]), loss[2]
             fighter = game.frames.field("ports").field(port).field("leader")
             ids = game.frames.field("id").to_numpy(zero_copy_only=False)
             present = (fighter.field("pre").is_valid().to_numpy(zero_copy_only=False) |
                        fighter.field("post").is_valid().to_numpy(zero_copy_only=False))
-            if frame > -122 and not (present & (ids >= frame)).any():
-                prefix = _finalized_prefix(raw, through=frame - 1)
+            through = min(frame - 1, bookend[1])
+            if through > -123 and not (present & (ids >= frame)).any():
+                prefix = _finalized_prefix(raw, through=through)
                 if prefix is not raw:
                     if game_end:
                         prefix_end = 15 + int.from_bytes(prefix[11:15], "big")
                         source_end = 15 + int.from_bytes(raw[11:15], "big")
                         try:
                             prefix = _trim_last_frame(prefix[:prefix_end] + raw[source_end:],
-                                                      last_frame, frame - 1)
+                                                      last_frame, through)
                         except ValueError as metadata_error:
                             return None, {"status": "unsupported", "reasons": [str(metadata_error)]}
                     pool.release(runner)
@@ -410,8 +714,8 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
                                                         False, include_finalized_prefixes)
                     if output is not None:
                         report.pop("winner", None)
-                        report.update(repaired_envelope=True, complete=False, finalized_through=frame - 1,
-                                      discarded_tail_frames=int(ids.max()) - frame + 1)
+                        report.update(repaired_envelope=True, complete=False, finalized_through=through,
+                                      discarded_tail_frames=int(ids.max()) - through)
                         return output, report
         return None, {"status": "unsupported", "reasons": [str(exc)]}
     finally:
@@ -432,24 +736,50 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
         "frames": result["frames"],
         "version": game.start["slippi"]["version"],
     }
-    if split_fma:
+    if stage_event_version_normalized:
+        report["source_version"] = [3, 17, 0]
+    elif legacy_netplay_version_normalized:
+        report["source_version"] = [3, 6, 0]
+    if retail_camera:
+        report["retail_camera"] = True
+    if profile.get("projected_magnifier_visibility"):
+        report["magnifier_visibility"] = "projected"
+    if profile.get("jit_arithmetic"):
         report["jit_arithmetic"] = "split-fma"
-    if retail_fnmsubs:
-        report["fnmsubs_profile"] = "retail"
-    if frame_start_rng:
+    if profile.get("fnmsubs_profile") is not None:
+        report["fnmsubs_profile"] = profile["fnmsubs_profile"]
+    if legacy_screen_ko or profile.get("legacy_screen_ko"):
+        report["legacy_screen_ko"] = True
+    monitor = profile.get("stadium_monitor_view", stadium_monitor_view)
+    if monitor is not None:
+        report["stadium_monitor_view"] = monitor
+    if profile.get("frame_start_rng"):
         report["rng_profile"] = "frame-start"
-    elif stock_share_rng:
+    elif profile.get("stock_share_rng"):
         report["rng_profile"] = "stock-share"
-    if recorded_follower_inputs:
+    elif profile.get("recorded_leader_rng"):
+        report["rng_profile"] = "leader-pre-frame"
+    if profile.get("recorded_follower_inputs"):
         report["recorded_follower_inputs"] = True
-    if animated_fd:
+    if profile.get("recorded_leader_inputs") or profile.get("recorded_leader_rng"):
+        report["recorded_leader_inputs"] = True
+    selected_patches = profile.get("slippi_patches", patches)
+    if patches & ~selected_patches & PATCH_FD_BACKGROUND_FROZEN:
         report["fd_background_profile"] = "animated"
+    if selected_patches & ~patches & PATCH_STADIUM_PRELOAD:
+        report["stadium_preload"] = True
     if missing_cstick:
         report["reconstructed_cstick_snaps"] = recovered_snaps
     if len(endings) > 1:
         report["discarded_duplicate_game_ends"] = len(endings) - 1
     if repaired_envelope:
         report["repaired_envelope"] = True
+    if missing_platform:
+        report["played_on_missing"] = True
+    if starting_stocks:
+        report["starting_stocks"] = starting_stocks
+    if quit_prefix:
+        report["complete"] = False
     if game.end is None:
         report["game_end"] = "missing"
         if winner is not None:

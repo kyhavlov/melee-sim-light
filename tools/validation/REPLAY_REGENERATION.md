@@ -15,9 +15,10 @@ Use `--start` and `--limit` for a range, or `--output` to choose the output path
 `--workers` overrides the worker count. On Linux, `--cores 0,2,4,6` pins one
 worker per listed CPU. `--compression-level` overrides the Deflate level.
 
-Regenerated replays preserve the original recording version, metadata, and
-finalized gameplay events. The Post-Frame payload size identifies the added
-stored fighter state, so the original Pre-Frame layout still decodes correctly.
+Regenerated replays preserve metadata, notes, finalized gameplay events, and the
+recording version. Captures labeled 3.17 that use the 3.18 stage event layout
+are written as 3.18 with `source_version` in the manifest. The Post-Frame
+payload size identifies the added stored fighter state.
 The converter preserves the recorded Game End event. If the event is missing
 and a finalized singles match ends with exactly one player out of stocks, the
 manifest records `game_end: "missing"` and the winning port.
@@ -26,27 +27,60 @@ The converter also regenerates incomplete recordings through their last
 confirmed frame. These members have `complete: false` in the manifest.
 Use `--complete-only` to skip them. When trimming a provisional tail, the converter records the
 discarded frame count and updates the final bookend and any `lastFrame`
-metadata to match the output. When Game End follows a finalized bookend,
-the converter keeps Game End and drops any later speculative frames.
-If recording stopped before writing the raw stream length, the converter
-can recover the finalized prefix when it validates exactly. If an active
-player's rows are missing for the rest of an unclosed recording or one
+metadata to match the output. The converter preserves Game End while dropping
+later speculative frames when the terminal bookend is finalized or a singles
+last-stock KO agrees with the recorded winner and last frame.
+A quit rejected for an unfinalized rollback tail can still regenerate through
+its last finalized frame with the quit event preserved.
+If the raw stream was cut short or its length was never written, the converter
+recovers the finalized prefix when it validates exactly. It also handles zero
+padding after the last event in an unclosed stream. Recognized Slippi
+3.6 online captures without Game End keep only frames outside the seven-frame
+rollback window. If an active player's rows are missing for the rest of an
+unclosed recording or one
 that ended in a quit, the prefix stops before the first missing row and
 omits any quit event.
 The converter can also repair a length that extends past a finalized Game
-End into metadata.
+End into metadata, or a repeated sequence of split Gecko packets.
 The manifest marks repaired envelopes with `repaired_envelope: true`.
+An interrupted capture can use its recorded Slippi patches when platform
+metadata is missing. Exact recoveries report `played_on_missing: true`.
+Recognized starting-stock overrides use each port's count from the first
+Post-Frame. The manifest records `starting_stocks` after exact validation.
 
-Older netplay captures with the recorded UCF 0.84 patch can omit raw C-stick
+Older captures with the recorded UCF 0.84 patch can omit raw C-stick
 axes. The converter tries an input consistent with the recorded stick position
 and ASDI displacement, then validates the full replay. The manifest records
 the number of reconstructed snaps. The original input events are preserved.
+Playback recordings use processed fighter inputs. The same C-stick recovery
+applies when playback supplied zero raw C-stick bytes for that UCF profile.
+Older Playback captures can use the starting positions from the first Pre-Frame.
+The converter can also retry a shield or action mismatch with recorded
+processed fighter inputs. This requires an exact match and adds
+`recorded_leader_inputs: true` to the manifest.
+The converter uses the recorded UCF 0.74 code profile and backfills missing
+hitlag in older Post-Frame layouts.
+Complete Slippi 3.6 captures with recognized online code use the 3.7
+event layout. The manifest records their original version.
 
 ## Exactness
 
 The converter compares the [gameplay projection](../../agent_docs/VALIDATION.md)
 and verifies stored fighter state on replays that already contain it.
-Pokémon Stadium follows the recorded freeze setting and verifies transformation events.
+Pokémon Stadium follows the recorded freeze and preload patches and verifies transformation events.
+If old Playback captures omitted the original preload setting, an exact retry
+can select early preload and report `stadium_preload: true`.
+Console and playback captures without the Slippi offscreen patch can use the
+retail camera with recorded fighter visibility for the magnifier.
+The manifest records `retail_camera: true`.
+An exact offline retry based on the camera projection reports
+`magnifier_visibility: "projected"`.
+Offline network captures use the offscreen damage patch when it appears in
+their recorded Gecko list.
+For legacy Stadium captures, the manifest records the monitor viewport as
+`stadium_monitor_view: widescreen` or `stadium_monitor_view: retail`.
+The retail retry requires an exact match. Legacy screen KOs use the recorded
+Pre-Frame position for the camera update and still verify the Post-Frame result.
 For older Ice Climbers recordings, the converter also tries split multiply-add
 arithmetic if the default run differs.
 It uses that run only if every compared field matches exactly, and records
@@ -55,18 +89,23 @@ Regeneration also requires an exact match when a known recording platform
 lacks the arithmetic provenance required for the locked replay suite.
 For netplay captures with an attack-velocity mismatch, it also tries retail
 `fnmsubs` arithmetic and records `fnmsubs_profile: retail` when validation passes.
+Offline Dolphin or network captures with a zero-sign mismatch can retry the
+legacy `fnmsubs` profile.
 If the first mismatch is only the sign of zero, that retry can use the same
 movement tolerances as the original run.
 An Ice Climbers capture can require both settings.
 For a DamageFlyRoll mismatch, netplay captures can also retry using only the
 recorded frame-start RNG seeds. An exact match records `rng_profile: frame-start`.
+For a Samus tether position mismatch, an exact retry can restore each
+leader's Pre-Frame input and RNG seed. It records `rng_profile: leader-pre-frame`.
 On Final Destination, older netplay captures can record the background freeze
 code while the background animates. An exact retry with the animated background
 records `fd_background_profile: animated`.
-For Ice Climbers in teams, an exact retry that carries the previous frame's
-RNG into stock sharing records `rng_profile: stock-share`.
-A final exact retry can drive Nana with her recorded Pre-Frame inputs for
-human-controlled Ice Climbers. It records `recorded_follower_inputs: true`.
+For team matches, regeneration can retry with the previous frame's RNG
+carried into stock sharing. The manifest records `rng_profile: stock-share`.
+A final retry can drive Nana with her recorded Pre-Frame inputs for
+human-controlled Ice Climbers, including captures that need the alternate
+`fnmsubs` profile. It records `recorded_follower_inputs: true`.
 
 When filling in missing stored state, the converter allows the differences
 below and counts them in the manifest. The original recorded values are
