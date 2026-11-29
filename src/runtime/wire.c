@@ -42,9 +42,21 @@ void msl_core_decode_match_config(MslCoreMatchConfig* config,
         wire[offsetof(MslCoreMatchConfig, whispy_dead_fighter_fix)];
     config->stage_flags =
         wire[offsetof(MslCoreMatchConfig, stage_flags)];
-    config->replay_flags = wire[offsetof(MslCoreMatchConfig, replay_flags)];
+    config->replay_flags = msl_core_get_le16(
+        wire + offsetof(MslCoreMatchConfig, replay_flags));
     memcpy(config->players, wire + offsetof(MslCoreMatchConfig, players),
            sizeof(config->players));
+    config->ucf_074_disabled_ports =
+        wire[offsetof(MslCoreMatchConfig, ucf_074_disabled_ports)];
+    config->recorded_spawn_mask =
+        wire[offsetof(MslCoreMatchConfig, recorded_spawn_mask)];
+    for (unsigned i = 0; i < MSL_CORE_MAX_PLAYERS; ++i) {
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            config->recorded_spawn_xy[i][axis] = msl_core_get_lef32(
+                wire + offsetof(MslCoreMatchConfig, recorded_spawn_xy) +
+                (i * 2 + axis) * sizeof(float));
+        }
+    }
 }
 
 void msl_core_decode_stage_events(MslCoreStageEvents* events,
@@ -67,16 +79,27 @@ void msl_core_decode_stage_events(MslCoreStageEvents* events,
     events->replay_frame_flags =
         wire[offsetof(MslCoreStageEvents, replay_frame_flags)];
     for (int i = 0; i < MSL_CORE_MAX_PLAYERS; ++i) {
-        const uint8_t* p = wire + offsetof(MslCoreStageEvents, cpu_inputs) +
-                           i * sizeof(MslReplayCpuInput);
-        MslReplayCpuInput* dst = &events->cpu_inputs[i];
-        dst->main_x = msl_core_get_lef32(p + offsetof(MslReplayCpuInput, main_x));
-        dst->main_y = msl_core_get_lef32(p + offsetof(MslReplayCpuInput, main_y));
-        dst->c_x = msl_core_get_lef32(p + offsetof(MslReplayCpuInput, c_x));
-        dst->c_y = msl_core_get_lef32(p + offsetof(MslReplayCpuInput, c_y));
-        dst->trigger = msl_core_get_lef32(p + offsetof(MslReplayCpuInput, trigger));
-        dst->buttons = msl_core_get_le32(p + offsetof(MslReplayCpuInput, buttons));
-        dst->random_seed = msl_core_get_le32(p + offsetof(MslReplayCpuInput, random_seed));
-        dst->kind = p[offsetof(MslReplayCpuInput, kind)];
+        const uint8_t* p = wire + offsetof(MslCoreStageEvents, fighter_inputs) +
+                           i * sizeof(MslReplayFighterInput);
+        MslReplayFighterInput* dst = &events->fighter_inputs[i];
+        dst->main_x = msl_core_get_lef32(p + offsetof(MslReplayFighterInput, main_x));
+        dst->main_y = msl_core_get_lef32(p + offsetof(MslReplayFighterInput, main_y));
+        dst->c_x = msl_core_get_lef32(p + offsetof(MslReplayFighterInput, c_x));
+        dst->c_y = msl_core_get_lef32(p + offsetof(MslReplayFighterInput, c_y));
+        dst->trigger = msl_core_get_lef32(p + offsetof(MslReplayFighterInput, trigger));
+        dst->buttons = msl_core_get_le32(p + offsetof(MslReplayFighterInput, buttons));
+        dst->random_seed = msl_core_get_le32(p + offsetof(MslReplayFighterInput, random_seed));
+        dst->kind = p[offsetof(MslReplayFighterInput, kind)];
+    }
+    events->screen_ko_mask = msl_core_get_le32(
+        wire + offsetof(MslCoreStageEvents, screen_ko_mask));
+    if (events->screen_ko_mask != 0) {
+        for (int i = 0; i < 2 * MSL_CORE_MAX_PLAYERS; ++i) {
+            for (int axis = 0; axis < 2; ++axis) {
+                events->screen_ko_xy[i][axis] = msl_core_get_lef32(
+                    wire + offsetof(MslCoreStageEvents, screen_ko_xy) +
+                    (2 * i + axis) * sizeof(float));
+            }
+        }
     }
 }

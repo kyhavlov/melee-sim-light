@@ -148,7 +148,8 @@ HSD_GObjEvent msl_core_match_scheduler_next_owner(MslCoreMatch* match);
 void msl_core_match_scheduler_invoke(MslCoreMatch* match);
 HSD_GObjEvent msl_core_match_scheduler_invoke_owner(MslCoreMatch* match,
                                                     HSD_GObjEvent owner);
-int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed);
+int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed,
+                               const MslCoreStageEvents* stage_events);
 const MslCoreCompare* msl_core_match_output(const MslCoreMatch* match);
 void msl_core_pack_fighter_state_flags(
     const struct Fighter* fp, uint8_t render_visibility,

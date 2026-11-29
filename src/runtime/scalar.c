@@ -8,7 +8,9 @@
 #endif
 #include "cm/camera.h"
 #include "ftKirby/ftkirby.h"
+#include "ftPopo/types.h"
 #include "ft/fighter.h"
+#include "ft/ft_0852.h"
 #include "ft/ftdata.h"
 #include "ft/ftanim.h"
 #include "ft/ftdevice.h"
@@ -1277,11 +1279,16 @@ static int match_construct(MslCoreMatch* match,
         const Vec3* spawn = match->config.is_teams
                                 ? &spec->teams_spawn[spawn_order]
                                 : &spec->singles_spawn[spawn_order];
-        Vec3 retail_spawn;
+        Vec3 spawn_override;
         // Retail assigns the stage spawn point for the fighter's own port
         // (gmvs.c::getSpawnPoint, stage.c::Stage_80224E64).
-        if (!neutral_spawns && Ground_801C2D24(slot, &retail_spawn)) {
-            spawn = &retail_spawn;
+        if (match->config.recorded_spawn_mask & (1U << i)) {
+            spawn_override.x = match->config.recorded_spawn_xy[i][0];
+            spawn_override.y = match->config.recorded_spawn_xy[i][1];
+            spawn_override.z = spawn->z;
+            spawn = &spawn_override;
+        } else if (!neutral_spawns && Ground_801C2D24(slot, &spawn_override)) {
+            spawn = &spawn_override;
         }
         uint8_t encoded = match->config.players[i].facing_and_port;
 #ifdef MSL_CORE_NATIVE
@@ -1360,6 +1367,18 @@ static int match_construct(MslCoreMatch* match,
     Player_80036DA4();
     for (i = 0; i < match->config.num_players; ++i) {
         int slot = match->source_slots[i];
+        if ((match->config.recorded_spawn_mask & (1U << i)) &&
+            match->config.players[i].char_id == FTKIND_POPO) {
+            // Pre-Frame records Popo after his spawn offset. Recover the
+            // shared origin before Fighter_UnkInitReset applies both offsets.
+            ftData_8008572C(FTKIND_POPO);
+            const ftIceClimberAttributes* attrs = gFtDataList[FTKIND_POPO]->ext_attr;
+            Vec3 origin;
+            Player_LoadPlayerCoords(slot, &origin);
+            float offset = attrs->x0 * Player_GetModelScale(slot);
+            origin.x -= Player_GetFacingDirection(slot) * offset;
+            Player_80032768(slot, &origin);
+        }
         // gm_16AE.c::fn_8016E2BC creates match fighters through the player
         // owner so player_entity/transformation state and scheduled player
         // bookkeeping refer to the same GObj.
@@ -2522,7 +2541,8 @@ HSD_GObjEvent msl_core_match_scheduler_invoke_owner(MslCoreMatch* match,
     return next;
 }
 
-int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed)
+int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed,
+                               const MslCoreStageEvents* stage_events)
 {
     int i;
 #ifdef MSL_SUBSYSTEM_PROFILE
@@ -2601,7 +2621,12 @@ int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed)
                     match->follower_fighters[i];
             }
         }
-        msl_camera_publish_match_visibility(visible_fighters, visible_count);
+        // The GO overlay completion enables the VS HUD before raw frame 0.
+        // refs/melee/src/melee/gm/gmvs.c::fn_8016B784
+        bool magnifier_enabled = match->frame_id >= 0 &&
+                                 match->rules.brawl_offscreen_damage == MSL_OFFSCREEN_MAGNIFIER;
+        msl_camera_publish_match_visibility(visible_fighters, visible_count,
+                                            magnifier_enabled, stage_events);
         for (i = 0; i < visible_count; ++i) {
             Fighter* fp = GET_FIGHTER(visible_fighters[i]);
             if (!fp->x221F_b3 && fp->dynamics_num != 0) {
@@ -2691,7 +2716,7 @@ int msl_core_match_step(MslCoreMatch* match, const MslCoreInput* input,
     msl_profile_add(MSL_PROFILE_SCHEDULER,
                          msl_profile_cycles() - started);
 #endif
-    return msl_core_match_step_finish(match, frame_seed);
+    return msl_core_match_step_finish(match, frame_seed, stage_events);
 }
 
 const MslCoreCompare* msl_core_match_output(const MslCoreMatch* match)

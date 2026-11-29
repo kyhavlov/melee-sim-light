@@ -114,6 +114,22 @@ int main(int argc, char** argv)
     config.stage_flags = MSL_STAGE_STADIUM_TRANSFORMATIONS;
     if (msl_core_match_reset(&matches[0], &data, &config, &input) ||
         matches[0].memory.used != arena_used) goto fail;
+    config.replay_flags = MSL_PATCH_STADIUM_PRELOAD;
+    if (msl_core_match_reset(&matches[0], &data, &config, &input)) goto fail;
+    int preloaded = 0;
+    for (frame = 0; frame < 8000; ++frame) {
+        if (msl_core_match_step(&matches[0], &input, matches[0].random_seed, &events)) goto fail;
+        Ground* ground = controller(&matches[0]);
+        if (ground->u.stadium.xDC == 1) goto fail;
+        if (ground->u.stadium.xDC == 2) {
+            if (!preloaded || ground->u.stadium.xDE != preloaded) goto fail;
+            break;
+        }
+        if (ground->u.stadium.xDC == 0 && ground->u.stadium.msl_preloaded_type) {
+            preloaded = ground->u.stadium.msl_preloaded_type;
+        }
+    }
+    if (frame == 8000) goto fail;
     printf("Stadium: all transformations, sealed pools, copy/save/restore and resets passed (enabled=%zu frozen=%zu arena bytes)\n", arena_used, frozen_used);
     free(snapshot);
     for (i = 0; i < 3; ++i) msl_core_match_destroy(&matches[i]);

@@ -40,6 +40,7 @@
 #include <melee/mp/mplib.h>
 #include <melee/pl/player.h>
 #ifdef MSL_CORE_HOSTED
+#include <runtime/camera.h>
 #include <runtime/context.h>
 #include <runtime/match.h>
 #include <runtime/scalar.h>
@@ -380,6 +381,9 @@ void grStadium_801D13E0(Ground_GObj* gobj)
     gr->u.stadium.xE2 = -1;
     gr->u.stadium.xE4 = grStadium_801D10F8(gr->u.stadium.xDE);
     gr->u.stadium.xE8 = NULL;
+#ifdef MSL_CORE_HOSTED
+    gr->u.stadium.msl_preloaded_type = 0;
+#endif
     var_r27 = yaku->x4;
     temp_r28 = yaku->x0;
     if (var_r27 > yaku->x0) {
@@ -1501,6 +1505,12 @@ bool grStadium_801D32D0(Ground_GObj* gobj)
     if (player == NULL) {
         return false;
     }
+    u8 flags = msl_core_active_match()->config.stage_flags;
+    if (flags & (MSL_STAGE_STADIUM_MONITOR_RETAIL | MSL_STAGE_STADIUM_MONITOR_WIDE)) {
+        Vec3 point;
+        ftLib_80086B90(player, &point);
+        return msl_camera_stadium_monitor_fits(&point, flags & MSL_STAGE_STADIUM_MONITOR_WIDE);
+    }
     fp = player->user_data;
     // Slippi Common/PSCameraIndependentMonitor replaces the return value
     // at 0x801D24FC with these camera-independent fighter-position bounds.
@@ -2196,6 +2206,16 @@ void grStadium_801D435C(Ground_GObj* arg0)
     }
 }
 
+static inline int msl_stadium_draw_transformation(s16 previous)
+{
+    const int transformations[] = { 3, 4, 6, 9 };
+    int type;
+    do {
+        type = transformations[HSD_Randi(ARRAY_SIZE(transformations))];
+    } while (type == previous);
+    return type;
+}
+
 void grStadium_801D4548(Ground_GObj* gobj)
 {
     s32 sp6C;
@@ -2273,15 +2293,28 @@ void grStadium_801D4548(Ground_GObj* gobj)
     }
 
     switch (temp_r31->u.stadium.xDC) {
-    case 0:
+    case 0: {
+#ifdef MSL_CORE_HOSTED
+        // Slippi's preload hook at 801D45EC draws at the start of normal
+        // form's countdown. Its archive is already resident in GameData.
+        const bool preload = msl_slippi_patch(MSL_PATCH_STADIUM_PRELOAD);
+        if (preload && !temp_r31->u.stadium.msl_preloaded_type) {
+            temp_r31->u.stadium.msl_preloaded_type =
+                msl_stadium_draw_transformation(temp_r31->u.stadium.xE2);
+        }
+#endif
         temp_r3_4 = temp_r31->u.stadium.xD8;
         temp_r31->u.stadium.xD8 = temp_r3_4 - 1;
         if (temp_r3_4 < 0) {
             if (temp_r31->u.stadium.xDE == 5) {
-                int sp60[] = { 3, 4, 6, 9 };
-                do {
-                    var_r4 = sp60[HSD_Randi(ARRAY_SIZE(sp60))];
-                } while (temp_r31->u.stadium.xE2 == var_r4);
+#ifdef MSL_CORE_HOSTED
+                if (preload) {
+                    var_r4 = temp_r31->u.stadium.msl_preloaded_type;
+                } else
+#endif
+                {
+                    var_r4 = msl_stadium_draw_transformation(temp_r31->u.stadium.xE2);
+                }
             } else {
                 var_r4 = 5;
             }
@@ -2315,14 +2348,17 @@ void grStadium_801D4548(Ground_GObj* gobj)
             grDatFiles_801C6038(datfiles[var_r29], 1, 0);
             gp->u.stadium.xD0 = grDatFiles_801C6330(var_r4);
             gp->u.stadium.xC4_b1 = false;
+            // The preload patch skips the separate DVD wait frame.
+            temp_r31->u.stadium.xDC = preload ? 2 : 1;
 #else
             lbFile_80016580(datfiles[var_r29], (u32) gp->u.stadium.xCC,
                             (void*) &gp->u.stadium.xC8, fn_801D4220, NULL);
-#endif
             temp_r31->u.stadium.xDC = 1;
+#endif
             return;
         }
         break;
+    }
     case 1:
         if (grStadium_801D42B8()) {
             temp_r31->u.stadium.xDC = 2;
@@ -2437,6 +2473,10 @@ void grStadium_801D4548(Ground_GObj* gobj)
         temp_r3_9->u.stadium.xC4_b0 = true;
         mpLib_80058560();
         if (temp_r31->u.stadium.xDE == 5) {
+#ifdef MSL_CORE_HOSTED
+            // Slippi resets the preload flag at 801D4F14 on return to normal.
+            temp_r31->u.stadium.msl_preloaded_type = 0;
+#endif
             temp_r31->u.stadium.xD8 = randi_between_2(yaku->x0, yaku->x4);
             grAnime_801C65B0((void*) temp_r31->u.stadium.xCC);
             mpLib_800575B0(0x55);

@@ -24,6 +24,8 @@
 
 extern char** environ;
 
+enum { MSL_REPLAY_ACTION_ENTRY = 322, MSL_REPLAY_ACTION_ENTRY_START = 323 };
+
 // Stable Arrow C Data Interface ABI. Peppi's PyArrow StructArray exports these
 // trees without materializing NumPy columns or copying any frame data.
 struct ArrowArray {
@@ -65,6 +67,9 @@ typedef struct Primitive {
 typedef struct ReplayPlayer {
   Primitive random_seed;
   Primitive buttons;
+  Primitive pre_action;
+  Primitive pre_pos_x;
+  Primitive pre_pos_y;
   Primitive processed_buttons;
   Primitive processed_trigger;
   Primitive main_x;
@@ -161,17 +166,24 @@ typedef struct ReplayView {
   uint8_t is_teams;
   uint8_t friendly_fire;
   uint8_t online_scene;
+  uint8_t playback_scene;
+  uint8_t recorded_magnifier_visibility;
+  uint8_t legacy_screen_ko;
+  uint8_t stadium_monitor_flags;
   uint8_t online_fnmsubs_zero;
   uint8_t brawl_offscreen_damage;
   uint8_t freeze_dead_up_fall_physics;
   // MSL_PATCH_*, from the capture's gecko list (admission.py).
-  uint16_t slippi_patches;
+  uint32_t slippi_patches;
+  uint8_t ucf_disabled_ports;
   // The recording's double-FMA semantics (arithmetic
   // provenance, like the fnmsubs profile).
   uint8_t jit_arithmetic;
   uint8_t frame_start_rng;
   uint8_t stock_share_rng;
   uint8_t recorded_follower_inputs;
+  uint8_t recorded_leader_inputs;
+  uint8_t recorded_leader_rng;
   uint8_t whispy_dead_fighter_fix;
   uint8_t stadium_transformations;
   float damage_ratio;
@@ -420,7 +432,11 @@ static int parse_start(PyObject* start, ReplayView* replay) {
   // Scene major 8 proves that the Slippi online code set, including
   // BrawlOffscreenDamage, owns this match.
   // refs/slippi-ssbm-asm/Output/InjectionLists/list_netplay.json
-  replay->online_scene = PyLong_AsLong(value) == 8;
+  long major_scene = PyLong_AsLong(value);
+  replay->online_scene = major_scene == 8;
+  // Playback/Core/RestoreGameFrame.asm supplies fighter inputs independently
+  // of the physical pad in scene 0x0e.
+  replay->playback_scene = major_scene == 0x0e;
   replay->online_fnmsubs_zero = replay->online_scene;
   replay->brawl_offscreen_damage = replay->online_scene;
   replay->freeze_dead_up_fall_physics = replay->online_scene;
@@ -467,6 +483,14 @@ static int parse_start(PyObject* start, ReplayView* replay) {
       return -1;
     }
     slot = replay->num_players++;
+    PyObject* ucf = PyDict_GetItemString(player, "ucf");
+    if (ucf != NULL && PyDict_Check(ucf)) {
+      PyObject* dash_back = PyDict_GetItemString(ucf, "dash_back");
+      PyObject* shield_drop = PyDict_GetItemString(ucf, "shield_drop");
+      if (dash_back == Py_None && shield_drop == Py_None) {
+        replay->ucf_disabled_ports |= 1U << (port - 1);
+      }
+    }
     if (slot >= MSL_CORE_MAX_PLAYERS) {
       PyErr_SetString(PyExc_ValueError, "replay has more than four players");
       return -1;
@@ -508,11 +532,6 @@ static int parse_start(PyObject* start, ReplayView* replay) {
   if (replay->num_players < 2 || (replay->num_players == 3 && !replay->is_teams)) {
     PyErr_Format(PyExc_ValueError, "unsupported player count for replay mode: %d",
                  replay->num_players);
-    return -1;
-  }
-  if (replay->num_players >= 3 && replay->is_teams && !replay->friendly_fire) {
-    PyErr_SetString(PyExc_ValueError,
-                    "teams validation with three or more players requires Team Attack ON");
     return -1;
   }
   for (i = 0; i + 1 < replay->num_players; ++i) {
@@ -608,6 +627,27 @@ static int msl_set_fnmsubs_profile(ReplayView* replay, const char* profile) {
   return 0;
 }
 
+static int msl_set_slippi_patches(ReplayView* replay, int patches) {
+  const int supported = MSL_PATCH_FD_BACKGROUND_FROZEN | MSL_PATCH_ALLOW_WOBBLING |
+                        MSL_PATCH_RETAIL_SPAWNS | MSL_PATCH_FAST_FALL_EFFECT |
+                        MSL_PATCH_RESET_INTERRUPT | MSL_PATCH_L_CANCEL_FLASH |
+                        MSL_PATCH_STADIUM_MONITOR | MSL_PATCH_UCF_08_SPOTDODGE |
+                        MSL_PATCH_LEGACY_CAPTURE_START | MSL_PATCH_STADIUM_PRELOAD |
+                        MSL_PATCH_UCF_074 | MSL_PATCH_UCF_SQUAT_REVERSE |
+                        MSL_PATCH_UCF_LEGACY_EXTENDED_DROP | MSL_PATCH_CROUCH_DASH_WINDOW |
+                        MSL_PATCH_UCF_SQUAT_REVERSE_TWO_FRAMES | MSL_PATCH_LEGACY_FD_TEAM_SPAWNS |
+                        MSL_PATCH_OFFSCREEN_PLAYER_POS;
+  if (patches & ~supported) {
+    PyErr_SetString(PyExc_ValueError, "unsupported slippi_patches bits");
+    return -1;
+  }
+  replay->slippi_patches = (uint32_t)patches;
+  if (patches & MSL_PATCH_OFFSCREEN_PLAYER_POS) {
+    replay->brawl_offscreen_damage = MSL_OFFSCREEN_PLAYER_POS;
+  }
+  return 0;
+}
+
 static int load_post_fields(ArrowNode post, ReplayPlayer* player, char* error,
                             size_t error_size) {
   ArrowNode node;
@@ -683,9 +723,21 @@ static int load_post_fields(ArrowNode post, ReplayPlayer* player, char* error,
   return 0;
 }
 
+static int load_screen_ko_input(ArrowNode pre, ReplayPlayer* player, char* error, size_t size) {
+  ArrowNode pos;
+  if (primitive_child(pre, "state", "S", &player->pre_action, error, size) != 0 ||
+      node_child(pre, "position", &pos, error, size) != 0 ||
+      primitive_child(pos, "x", "f", &player->pre_pos_x, error, size) != 0 ||
+      primitive_child(pos, "y", "f", &player->pre_pos_y, error, size) != 0) {
+    return -1;
+  }
+  return 0;
+}
+
 static int load_player(ArrowNode ports, int port_1based, ReplayPlayer* player,
                        ReplayPlayer* follower, uint8_t* has_follower,
-                       int recorded_follower_inputs, char* error, size_t error_size) {
+                       int recorded_follower_inputs, int legacy_screen_ko,
+                       int playback_spawn, char* error, size_t error_size) {
   char port_name[3] = {'P', (char)('0' + port_1based), '\0'};
   ArrowNode port;
   ArrowNode leader;
@@ -709,6 +761,10 @@ static int load_player(ArrowNode ports, int port_1based, ReplayPlayer* player,
       node_child(port, "leader", &leader, error, error_size) != 0 ||
       node_child(leader, "pre", &pre, error, error_size) != 0 ||
       node_child(leader, "post", &post, error, error_size) != 0) {
+    return -1;
+  }
+  if ((legacy_screen_ko || playback_spawn) &&
+      load_screen_ko_input(pre, player, error, error_size) != 0) {
     return -1;
   }
   FIELD(pre, "random_seed", "I", player->random_seed);
@@ -793,6 +849,11 @@ static int load_player(ArrowNode ports, int port_1based, ReplayPlayer* player,
       ArrowNode follower_post;
       if (node_child(follower_node, "post", &follower_post, error, error_size) != 0 ||
           load_post_fields(follower_post, follower, error, error_size) != 0) {
+        return -1;
+      }
+      if (legacy_screen_ko &&
+          (node_child(follower_node, "pre", &pre, error, error_size) != 0 ||
+           load_screen_ko_input(pre, follower, error, error_size) != 0)) {
         return -1;
       }
       if (recorded_follower_inputs) {
@@ -950,10 +1011,13 @@ static int load_replay(ArrowNode frames, ReplayView* replay, char* error, size_t
   if (load_stage_events(frames, replay, error, error_size) != 0) {
     return -1;
   }
+  const int playback_spawn =
+      replay->playback_scene && (replay->slippi_patches & MSL_PATCH_RETAIL_SPAWNS);
   for (i = 0; i < replay->num_players; ++i) {
     if (load_player(ports, replay->port_1based[i], &replay->players[i], &replay->followers[i],
                     &replay->has_follower[i], replay->recorded_follower_inputs &&
-                    !replay->cpu_level[i], error, error_size) != 0) {
+                    !replay->cpu_level[i], replay->legacy_screen_ko,
+                    playback_spawn, error, error_size) != 0) {
       return -1;
     }
   }
@@ -1132,6 +1196,12 @@ static void build_input(const ReplayView* replay, const FrameRows* rows, int64_t
       // not hold a stale Start press through that gap and suppress the
       // stock-share input when the fighter's rows resume.
       dst->buttons &= ~MSL_BUTTON_START;
+    } else if (replay->is_teams && logical_pos > 0 &&
+               !rows->player_present[player][logical_pos - 1] &&
+               get_u8(&src->stocks, raw) > 0) {
+      // Playback/Core/RestoreStockSteal.asm checks for the port's return.
+      // The Start press that caused it can be missing from the recording.
+      dst->buttons |= MSL_BUTTON_START;
     }
     dst->main_x = get_i8(&src->main_x, raw);
     dst->main_y = src->main_y_from_processed ? processed_stick_i8(get_f32(&src->nml_main_y, raw))
@@ -1159,7 +1229,6 @@ static int build_match_config(const ReplayView* replay, const FrameRows* rows,
                               int ucf_shield_drop_084_enabled,
                               MslCoreMatchConfig* config, char* error,
                               size_t error_size) {
-  enum { MSL_REPLAY_ACTION_ENTRY_START = 323 };
   int64_t i;
   if (rows->count == 0) {
     snprintf(error, error_size, "replay has no finalized frames");
@@ -1192,13 +1261,17 @@ static int build_match_config(const ReplayView* replay, const FrameRows* rows,
       (replay->jit_arithmetic ? MSL_ARITHMETIC_SPLIT_FMA : 0);
   config->brawl_offscreen_damage = replay->brawl_offscreen_damage;
   config->freeze_dead_up_fall_physics = replay->freeze_dead_up_fall_physics;
-  config->replay_flags = (uint8_t)(
-      replay->slippi_patches | (replay->is_teams ? MSL_PATCH_ALLOW_WOBBLING : 0));
+  config->replay_flags =
+      ((uint16_t)replay->slippi_patches & ~MSL_PATCH_UCF_08_SPOTDODGE) |
+      (replay->is_teams ? MSL_PATCH_ALLOW_WOBBLING : 0);
   config->whispy_dead_fighter_fix = replay->whispy_dead_fighter_fix;
   config->ucf_cardinals_1_0_enabled = (uint8_t)ucf_cardinals_1_0_enabled;
   config->ucf_shield_sdi_enabled = (uint8_t)ucf_shield_sdi_enabled;
   config->ucf_sdi_enabled = (uint8_t)ucf_sdi_enabled;
   config->ucf_shield_drop_extended_enabled = (uint8_t)ucf_shield_drop_extended_enabled;
+  if (replay->slippi_patches & MSL_PATCH_UCF_074) {
+    config->ucf_074_disabled_ports = replay->ucf_disabled_ports;
+  }
   config->ucf_shield_drop_profile = ucf_shield_drop_084_enabled
       ? (replay->slippi_patches & MSL_PATCH_UCF_08_SPOTDODGE
              ? MSL_UCF_SHIELD_DROP_084_LEGACY_SPOTDODGE
@@ -1207,7 +1280,9 @@ static int build_match_config(const ReplayView* replay, const FrameRows* rows,
   config->stage_flags =
       (replay->fod_platform_list != NULL ? MSL_STAGE_FOD_PLATFORM_EVENTS : 0) |
       (replay->dreamland_whispy_list != NULL ? MSL_STAGE_WHISPY_EVENTS : 0) |
-      (replay->stadium_transformations ? MSL_STAGE_STADIUM_TRANSFORMATIONS : 0);
+      (replay->stadium_transformations ? MSL_STAGE_STADIUM_TRANSFORMATIONS : 0) |
+      (replay->slippi_patches & MSL_PATCH_LEGACY_FD_TEAM_SPAWNS ? MSL_STAGE_FD_LEGACY_TEAM_SPAWNS : 0) |
+      replay->stadium_monitor_flags;
   for (i = 0; i < replay->num_players; ++i) {
     const ReplayPlayer* player = &replay->players[i];
     int64_t player_raw = rows->player_raw[i][0];
@@ -1218,6 +1293,20 @@ static int build_match_config(const ReplayView* replay, const FrameRows* rows,
     if (config->frame_id == -124 && replay->port_1based[i] == 1 &&
         get_u16(&player->action, player_raw) == MSL_REPLAY_ACTION_ENTRY_START) {
       config->replay_flags |= MSL_REPLAY_IMMEDIATE_ENTRY;
+    }
+    // Re-recorded Playback lacks the source spawn code before Slippi ASM
+    // 7cd7e77. The first Pre-Frame already contains the initialized position.
+    if (replay->playback_scene && config->frame_id == -124 && rows->player_present[i][0] &&
+        (replay->slippi_patches & MSL_PATCH_RETAIL_SPAWNS) &&
+        primitive_is_valid(&player->pre_pos_x, player_raw) &&
+        primitive_is_valid(&player->pre_pos_y, player_raw)) {
+      const float x = get_f32(&player->pre_pos_x, player_raw);
+      const float y = get_f32(&player->pre_pos_y, player_raw);
+      if (isfinite(x) && isfinite(y)) {
+        config->recorded_spawn_mask |= 1U << i;
+        config->recorded_spawn_xy[i][0] = x;
+        config->recorded_spawn_xy[i][1] = y;
+      }
     }
     config->players[i].cpu_level = replay->cpu_level[i];
     uint8_t stocks = replay->start_stocks[i];
@@ -2352,6 +2441,41 @@ static void msl_capture_replay_frame(StreamState* state, int64_t pos) {
   }
 }
 
+static void msl_load_screen_ko_positions(const StreamState* state, int64_t next,
+                                         MslCoreStageEvents* events) {
+  enum { DEAD_UP_FALL = 6, DEAD_UP_FALL_HIT_CAMERA_ICE = 10 };
+  const ReplayView* replay = state->replay;
+  const FrameRows* rows = state->rows;
+  // At frame N's draw, publish the coordinates sampled by Slippi's
+  // SendGamePreFrame on frame N+1. Post-Frame still compares the physics result.
+  for (int follower = 0; follower < 2; ++follower) {
+    for (int player = 0; player < replay->num_players; ++player) {
+      const ReplayPlayer* src = follower ? &replay->followers[player] : &replay->players[player];
+      const uint8_t* present = follower ? rows->follower_present[player] : rows->player_present[player];
+      if (!present[next]) {
+        continue;
+      }
+      int64_t raw = follower ? rows->follower_raw[player][next] : rows->player_raw[player][next];
+      if (!primitive_is_valid(&src->pre_action, raw) ||
+          !primitive_is_valid(&src->pre_pos_x, raw) ||
+          !primitive_is_valid(&src->pre_pos_y, raw)) {
+        continue;
+      }
+      int action = get_u16(&src->pre_action, raw);
+      if (action >= DEAD_UP_FALL && action <= DEAD_UP_FALL_HIT_CAMERA_ICE) {
+        float x = get_f32(&src->pre_pos_x, raw);
+        float y = get_f32(&src->pre_pos_y, raw);
+        if (isfinite(x) && isfinite(y)) {
+          int slot = replay->port_1based[player] - 1 + MSL_CORE_MAX_PLAYERS * follower;
+          events->screen_ko_mask |= 1U << slot;
+          events->screen_ko_xy[slot][0] = x;
+          events->screen_ko_xy[slot][1] = y;
+        }
+      }
+    }
+  }
+}
+
 static void refill_write_buffer(StreamState* state) {
   state->write_len = 0;
   state->write_off = 0;
@@ -2407,17 +2531,50 @@ static void refill_write_buffer(StreamState* state) {
         frame.stage_events.replay_frame_flags |= MSL_REPLAY_FRAME_SKIP_RENDER;
       }
     }
+    if (state->replay->legacy_screen_ko && logical_pos < state->process_end_pos) {
+      msl_load_screen_ko_positions(state, logical_pos + 1, &frame.stage_events);
+    }
+    if ((state->replay->playback_scene || state->replay->recorded_magnifier_visibility) &&
+        !state->replay->brawl_offscreen_damage) {
+      // The draw after this Post-Frame reads the preceding draw's visibility
+      // for the vanilla magnifier.
+      frame.stage_events.replay_frame_flags |= MSL_REPLAY_FRAME_MAGNIFIER_VISIBILITY;
+      for (int player = 0; player < state->replay->num_players; ++player) {
+        const ReplayPlayer* src = &state->replay->players[player];
+        if (state->rows->player_present[player][logical_pos] &&
+            get_u8(&src->state_flags[MSL_CORE_STATE_FLAGS_BYTES - 1],
+                   state->rows->player_raw[player][logical_pos]) & 0x80U) {
+          frame.stage_events.replay_frame_flags |=
+              MSL_REPLAY_FRAME_OFFSCREEN_P1 << (state->replay->port_1based[player] - 1);
+        }
+      }
+    }
     build_input(state->replay, state->rows, logical_pos, &frame.input);
     for (int player = 0; player < state->replay->num_players; ++player) {
       const ReplayPlayer* src;
       int64_t row;
-      MslReplayCpuInput* dst =
-          &frame.stage_events.cpu_inputs[state->replay->port_1based[player] - 1];
-      if (state->replay->cpu_level[player] && state->rows->player_present[player][logical_pos]) {
+      MslReplayFighterInput* dst =
+          &frame.stage_events.fighter_inputs[state->replay->port_1based[player] - 1];
+      if ((state->replay->cpu_level[player] || state->replay->playback_scene ||
+           state->replay->recorded_leader_inputs) &&
+          state->rows->player_present[player][logical_pos]) {
         src = &state->replay->players[player];
         row = state->rows->player_raw[player][logical_pos];
-        dst->kind = MSL_REPLAY_CPU_INPUT_LEADER;
-        dst->random_seed = get_u32(&src->random_seed, row);
+        dst->kind = MSL_REPLAY_INPUT_LEADER;
+        if (state->replay->cpu_level[player] || state->replay->recorded_leader_rng) {
+          dst->kind |= MSL_REPLAY_INPUT_RESTORE_SEED;
+          dst->random_seed = get_u32(&src->random_seed, row);
+        }
+        if (state->replay->playback_scene && get_i32(&state->replay->frame_id, raw) == -123) {
+          dst->kind |= MSL_REPLAY_INPUT_RESET_SPAWN_COLLISION;
+          // Entry has no physics or collision callback. Its first Post-Frame
+          // still describes the initialized ground state.
+          if ((state->config.recorded_spawn_mask & (1U << player)) &&
+              get_u16(&src->action, row) == MSL_REPLAY_ACTION_ENTRY &&
+              get_u8(&src->airborne, row) && get_u16(&src->ground, row) == UINT16_MAX) {
+            dst->kind |= MSL_REPLAY_INPUT_AIRBORNE_SPAWN;
+          }
+        }
       } else if (state->replay->recorded_follower_inputs && !state->replay->cpu_level[player] &&
                  state->rows->follower_present[player][logical_pos]) {
         src = &state->replay->followers[player];
@@ -2425,7 +2582,7 @@ static void refill_write_buffer(StreamState* state) {
         if (!primitive_is_valid(&src->processed_buttons, row)) {
           continue;
         }
-        dst->kind = MSL_REPLAY_CPU_INPUT_FOLLOWER;
+        dst->kind = MSL_REPLAY_INPUT_FOLLOWER;
       } else {
         continue;
       }
@@ -3046,6 +3203,13 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
       "stock_share_rng",
       "recorded_follower_inputs",
       "stadium_transformations",
+      "legacy_screen_ko",
+      "stadium_monitor_view",
+      "retail_camera",
+      "brawl_offscreen_damage",
+      "recorded_leader_inputs",
+      "projected_magnifier_visibility",
+      "recorded_leader_rng",
       NULL,
   };
   PyObject* frames_obj;
@@ -3081,7 +3245,14 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
   int frame_start_rng = 0;
   int stock_share_rng = 0;
   int recorded_follower_inputs = 0;
+  int recorded_leader_inputs = 0;
+  int projected_magnifier_visibility = 0;
+  int recorded_leader_rng = 0;
   int stadium_transformations = 0;
+  int legacy_screen_ko = 0;
+  const char* stadium_monitor_view = NULL;
+  int retail_camera = 0;
+  int brawl_offscreen_damage = 0;
   struct ArrowSchema* schema;
   struct ArrowArray* array;
   ArrowNode frames;
@@ -3100,7 +3271,8 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
   (void)self;
 
   if (!PyArg_ParseTupleAndKeywords(
-          args, kwargs, "OOOssss|OKdpppppppiiziiy#y#piipppp:validate_replay", keywords, &frames_obj, &start_obj,
+          args, kwargs, "OOOssss|OKdpppppppiiziiy#y#piipppppzppppp:validate_replay", keywords,
+          &frames_obj, &start_obj,
           &metadata_obj, &qemu_path, &sysroot, &binary_path, &data_root, &start_frame_obj,
           &frames_limit, &timeout, &signed_zero_equal, &direct_native, &ucf_cardinals_1_0_enabled,
           &ucf_shield_sdi_enabled, &ucf_sdi_enabled, &ucf_shield_drop_extended_enabled,
@@ -3109,7 +3281,9 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
           &jit_arithmetic, &stored_expected, &stored_expected_size,
           &regenerate_slp, &regenerate_size, &relaxed_floats, &whispy_dead_fighter_fix,
           &finalized_through, &frame_start_rng, &stock_share_rng, &recorded_follower_inputs,
-          &stadium_transformations)) {
+          &stadium_transformations, &legacy_screen_ko, &stadium_monitor_view,
+          &retail_camera, &brawl_offscreen_damage, &recorded_leader_inputs,
+          &projected_magnifier_visibility, &recorded_leader_rng)) {
     return NULL;
   }
   if (timeout <= 0.0 || !isfinite(timeout)) {
@@ -3138,22 +3312,37 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
   if (parse_start(start_obj, &replay) != 0 || parse_metadata(metadata_obj, &replay) != 0) {
     goto done;
   }
+  if (retail_camera) {
+    replay.brawl_offscreen_damage = 0;
+    replay.freeze_dead_up_fall_physics = 0;
+    replay.recorded_magnifier_visibility = !projected_magnifier_visibility;
+  } else if (brawl_offscreen_damage) {
+    replay.brawl_offscreen_damage = 1;
+  }
 
   if (whispy_dead_fighter_fix >= 0) {
     replay.whispy_dead_fighter_fix = whispy_dead_fighter_fix != 0;
   }
+  if (legacy_screen_ko) {
+    replay.freeze_dead_up_fall_physics = 0;
+    replay.legacy_screen_ko = 1;
+  }
+  if (stadium_monitor_view != NULL) {
+    if (strcmp(stadium_monitor_view, "retail") == 0) {
+      replay.stadium_monitor_flags = MSL_STAGE_STADIUM_MONITOR_RETAIL;
+    } else if (strcmp(stadium_monitor_view, "widescreen") == 0) {
+      replay.stadium_monitor_flags = MSL_STAGE_STADIUM_MONITOR_WIDE;
+    } else {
+      PyErr_SetString(PyExc_ValueError, "invalid stadium_monitor_view");
+      goto done;
+    }
+  }
   if (msl_set_fnmsubs_profile(&replay, fnmsubs_profile) != 0) {
     goto done;
   }
-  if (slippi_patches < 0 ||
-      (slippi_patches & ~(MSL_PATCH_FD_BACKGROUND_FROZEN | MSL_PATCH_ALLOW_WOBBLING |
-                          MSL_PATCH_RETAIL_SPAWNS | MSL_PATCH_FAST_FALL_EFFECT |
-                          MSL_PATCH_RESET_INTERRUPT | MSL_PATCH_L_CANCEL_FLASH |
-                          MSL_PATCH_STADIUM_MONITOR | MSL_PATCH_UCF_08_SPOTDODGE))) {
-    PyErr_SetString(PyExc_ValueError, "unsupported slippi_patches bits");
+  if (msl_set_slippi_patches(&replay, slippi_patches) != 0) {
     goto done;
   }
-  replay.slippi_patches = (uint16_t)slippi_patches;
   if (jit_arithmetic < 0 || jit_arithmetic > 1) {
     PyErr_SetString(PyExc_ValueError, "jit_arithmetic must be 0 to 1");
     goto done;
@@ -3162,6 +3351,8 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
   replay.frame_start_rng = (uint8_t)frame_start_rng;
   replay.stock_share_rng = (uint8_t)stock_share_rng;
   replay.recorded_follower_inputs = (uint8_t)recorded_follower_inputs;
+  replay.recorded_leader_inputs = recorded_leader_inputs || recorded_leader_rng;
+  replay.recorded_leader_rng = (uint8_t)recorded_leader_rng;
 
   arrow_pair = PyObject_CallMethod(frames_obj, "__arrow_c_array__", NULL);
   if (arrow_pair == NULL) {
@@ -3370,15 +3561,9 @@ static PyObject* write_benchmark_case(PyObject* self, PyObject* args, PyObject* 
   if (msl_set_fnmsubs_profile(&replay, fnmsubs_profile) != 0) {
     goto done;
   }
-  if (slippi_patches < 0 ||
-      (slippi_patches & ~(MSL_PATCH_FD_BACKGROUND_FROZEN | MSL_PATCH_ALLOW_WOBBLING |
-                          MSL_PATCH_RETAIL_SPAWNS | MSL_PATCH_FAST_FALL_EFFECT |
-                          MSL_PATCH_RESET_INTERRUPT | MSL_PATCH_L_CANCEL_FLASH |
-                          MSL_PATCH_STADIUM_MONITOR | MSL_PATCH_UCF_08_SPOTDODGE))) {
-    PyErr_SetString(PyExc_ValueError, "unsupported slippi_patches bits");
+  if (msl_set_slippi_patches(&replay, slippi_patches) != 0) {
     goto done;
   }
-  replay.slippi_patches = (uint16_t)slippi_patches;
   if (jit_arithmetic < 0 || jit_arithmetic > 1) {
     PyErr_SetString(PyExc_ValueError, "jit_arithmetic must be 0 to 1");
     goto done;
@@ -3420,7 +3605,7 @@ static PyObject* write_benchmark_case(PyObject* self, PyObject* args, PyObject* 
 
   // The benchmark is an ordinary free-running workload: the replay supplies
   // controller inputs, not per-frame Slippi RNG or moving-stage authority.
-  header.config.stage_flags &= MSL_STAGE_STADIUM_TRANSFORMATIONS;
+  header.config.stage_flags &= MSL_STAGE_STADIUM_TRANSFORMATIONS | MSL_STAGE_FD_LEGACY_TEAM_SPAWNS;
   memcpy(header.magic, msl_core_benchmark_case_magic, sizeof(header.magic));
   header.version = MSL_CORE_BENCHMARK_CASE_VERSION;
   header.header_size = sizeof(header);

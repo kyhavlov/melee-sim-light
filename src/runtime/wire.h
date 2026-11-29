@@ -46,16 +46,19 @@ typedef struct MslCoreInput {
 // Slippi Playback/Core/RestoreGameFrame.asm publishes processed inputs at
 // 0x8006B0DC, independently of physical controller bytes. Validation also
 // carries the RNG observation from Recording/SendGamePreFrame.asm.
-typedef struct MslReplayCpuInput {
+typedef struct MslReplayFighterInput {
     float main_x, main_y, c_x, c_y, trigger;
     uint32_t buttons;
     uint32_t random_seed;
     uint8_t kind;
-} MslReplayCpuInput;
+} MslReplayFighterInput;
 
 enum {
-    MSL_REPLAY_CPU_INPUT_LEADER = 1,
-    MSL_REPLAY_CPU_INPUT_FOLLOWER = 2,
+    MSL_REPLAY_INPUT_LEADER = 1,
+    MSL_REPLAY_INPUT_FOLLOWER = 2,
+    MSL_REPLAY_INPUT_RESTORE_SEED = 4,
+    MSL_REPLAY_INPUT_RESET_SPAWN_COLLISION = 8,
+    MSL_REPLAY_INPUT_AIRBORNE_SPAWN = 16,
 };
 
 typedef struct MslCoreStageEvents {
@@ -69,13 +72,19 @@ typedef struct MslCoreStageEvents {
     uint8_t dreamland_whispy_valid;
     uint8_t dreamland_whispy_direction;
     uint8_t replay_frame_flags;
-    MslReplayCpuInput cpu_inputs[MSL_CORE_MAX_PLAYERS];
+    MslReplayFighterInput fighter_inputs[MSL_CORE_MAX_PLAYERS];
+    // Before Slippi froze screen-KO physics, the previous draw's position is
+    // visible in the next Pre-Frame sample. Indexed by physical port and role.
+    uint32_t screen_ko_mask;
+    float screen_ko_xy[2 * MSL_CORE_MAX_PLAYERS][2];
 } MslCoreStageEvents;
 
 enum {
     MSL_REPLAY_FRAME_FIGHTER_SEED = 1 << 0,
     MSL_REPLAY_FRAME_SKIP_RENDER = 1 << 1,
     MSL_REPLAY_FRAME_STOCK_SHARE_RNG = 1 << 2,
+    MSL_REPLAY_FRAME_MAGNIFIER_VISIBILITY = 1 << 3,
+    MSL_REPLAY_FRAME_OFFSCREEN_P1 = 1 << 4, // Bits 4..7 are physical ports.
 };
 
 typedef struct MslCoreStreamFrame {
@@ -143,15 +152,27 @@ typedef struct MslCoreMatchConfig {
     // Online/Core/WhispyBlowDirFix excludes death animations from the vote.
     uint8_t whispy_dead_fighter_fix;
     // Capabilities from the replay code list and initial frame.
-    uint8_t replay_flags;
+    uint16_t replay_flags;
     MslCoreMatchPlayerConfig players[MSL_CORE_MAX_PLAYERS];
+    uint8_t ucf_074_disabled_ports; // One bit per physical controller port.
+    uint8_t recorded_spawn_mask; // One bit per configured player.
+    float recorded_spawn_xy[MSL_CORE_MAX_PLAYERS][2];
 } MslCoreMatchConfig;
+
+enum {
+    MSL_OFFSCREEN_MAGNIFIER,
+    MSL_OFFSCREEN_FIGHTER_POS,
+    MSL_OFFSCREEN_PLAYER_POS,
+};
 
 enum {
     // A recorded stream carries its last value across frames with no event.
     MSL_STAGE_FOD_PLATFORM_EVENTS = 1 << 0,
     MSL_STAGE_WHISPY_EVENTS = 1 << 1,
     MSL_STAGE_STADIUM_TRANSFORMATIONS = 1 << 2,
+    MSL_STAGE_STADIUM_MONITOR_RETAIL = 1 << 3,
+    MSL_STAGE_STADIUM_MONITOR_WIDE = 1 << 4,
+    MSL_STAGE_FD_LEGACY_TEAM_SPAWNS = 1 << 5,
 };
 
 enum {
@@ -167,6 +188,16 @@ enum {
     MSL_PATCH_STADIUM_MONITOR = 1 << 7,
     // Replay admission translates this patch into a shield-drop profile.
     MSL_PATCH_UCF_08_SPOTDODGE = 1 << 8,
+    MSL_PATCH_LEGACY_CAPTURE_START = 1 << 9,
+    MSL_PATCH_STADIUM_PRELOAD = 1 << 10,
+    MSL_PATCH_UCF_074 = 1 << 11,
+    MSL_PATCH_UCF_SQUAT_REVERSE = 1 << 12,
+    MSL_PATCH_UCF_LEGACY_EXTENDED_DROP = 1 << 13,
+    MSL_PATCH_CROUCH_DASH_WINDOW = 1 << 14,
+    MSL_PATCH_UCF_SQUAT_REVERSE_TWO_FRAMES = 1 << 15,
+    // Replay admission translates this patch into a stage capability.
+    MSL_PATCH_LEGACY_FD_TEAM_SPAWNS = 1 << 16,
+    MSL_PATCH_OFFSCREEN_PLAYER_POS = 1 << 17,
 };
 
 enum {
@@ -407,11 +438,11 @@ typedef struct MslCoreViewerState {
 
 _Static_assert(sizeof(MslCoreInputPlayer) == 13, "MslCoreInputPlayer wire size");
 _Static_assert(sizeof(MslCoreInput) == 52, "MslCoreInput wire size");
-_Static_assert(sizeof(MslCoreStageEvents) == 132, "stage events wire size");
-_Static_assert(sizeof(MslCoreStreamFrame) == 188, "stream frame wire size");
-_Static_assert(sizeof(MslCoreMatchConfig) == 68,
+_Static_assert(sizeof(MslCoreStageEvents) == 200, "stage events wire size");
+_Static_assert(sizeof(MslCoreStreamFrame) == 256, "stream frame wire size");
+_Static_assert(sizeof(MslCoreMatchConfig) == 103,
                "MslCoreMatchConfig wire size");
-_Static_assert(sizeof(MslCoreStreamJobHeader) == 128,
+_Static_assert(sizeof(MslCoreStreamJobHeader) == 163,
                "stream job header wire size");
 _Static_assert(sizeof(MslCoreItem) == 48, "MslCoreItem wire size");
 _Static_assert(sizeof(MslCoreStoredFrame) == 64, "stored fighter frame wire size");

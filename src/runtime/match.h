@@ -21,7 +21,7 @@ typedef struct MslCoreMatchRules {
     bool friendly_fire;
     float damage_ratio;
     bool online_fnmsubs_zero;
-    bool brawl_offscreen_damage;
+    u8 brawl_offscreen_damage;
     bool freeze_dead_up_fall_physics;
     bool ucf_cardinals_1_0_enabled;
     bool ucf_shield_sdi_enabled;
@@ -53,7 +53,7 @@ void msl_core_match_rules_init(MslCoreMatchRules* rules, int is_teams,
                                int ucf_shield_drop_profile);
 bool msl_whispy_ignores_dead_fighters(void);
 bool msl_core_uses_online_fnmsubs_zero(void);
-bool msl_core_has_brawl_offscreen_damage(void);
+u8 msl_core_brawl_offscreen_damage(void);
 bool msl_core_freezes_dead_up_fall_physics(void);
 bool msl_core_needs_screen_ko_model(void);
 void msl_core_advance_match_frame(void);

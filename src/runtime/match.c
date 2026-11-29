@@ -109,7 +109,7 @@ void msl_core_match_rules_init(MslCoreMatchRules* rules, int is_teams,
     msl_friendly_fire = friendly_fire != 0;
     msl_damage_ratio = damage_ratio;
     msl_online_fnmsubs_zero = online_fnmsubs_zero != 0;
-    msl_brawl_offscreen_damage = brawl_offscreen_damage != 0;
+    msl_brawl_offscreen_damage = brawl_offscreen_damage;
     msl_freeze_dead_up_fall_physics = freeze_dead_up_fall_physics != 0;
     msl_ucf_cardinals_1_0_enabled = ucf_cardinals_1_0_enabled != 0;
     msl_ucf_shield_sdi_enabled = ucf_shield_sdi_enabled != 0;
@@ -221,7 +221,7 @@ bool msl_core_uses_online_fnmsubs_zero(void)
     return msl_online_fnmsubs_zero;
 }
 
-bool msl_core_has_brawl_offscreen_damage(void)
+u8 msl_core_brawl_offscreen_damage(void)
 {
     return msl_brawl_offscreen_damage;
 }

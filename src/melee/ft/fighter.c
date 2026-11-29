@@ -2156,8 +2156,8 @@ void Fighter_Spaghetti_8006AD10(Fighter_GObj* gobj)
 
 #ifdef MSL_CORE_HOSTED
             {
-                extern void msl_slippi_apply_cpu_input(Fighter*);
-                msl_slippi_apply_cpu_input(fp);
+                extern void msl_slippi_apply_fighter_input(Fighter*);
+                msl_slippi_apply_fighter_input(fp);
             }
 #endif
             Fighter_Spaghetti_8006AD10_Inner1(fp);

@@ -807,6 +807,9 @@ struct grStadium_GroundVars {
     /* +4 gp+E2   */ s16 xE2;
     /* +4 gp+E4   */ HSD_GObj* xE4;
     /* +4 gp+E8   */ HSD_GObj* xE8;
+#ifdef MSL_CORE_HOSTED
+    s16 msl_preloaded_type;
+#endif
 };
 
 /// Specific to the Pokemon Stadium jumbotron

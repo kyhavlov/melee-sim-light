@@ -344,22 +344,23 @@ static void headless_camera_build_view(Mtx view, Vec3* eye, float* fov,
                      (eye->x * look.x + eye->y * look.y));
 }
 
-static bool headless_camera_point_on_screen(const Mtx view, float fov,
-                                            const Vec3* point)
+static float headless_camera_cotangent(float fov)
+{
+    float angle = 0.5F * fov;
+    angle = angle * 0.017453293F;
+    return 1.0F / tanf(angle);
+}
+
+static inline void headless_camera_project(const Mtx view, const Vec3* point,
+                                           float x_scale, float y_scale,
+                                           float* x, float* y)
 {
     Vec3 projected_point;
     Vec3 eye_point;
-    float angle;
-    float cotangent;
     float clip_x;
     float clip_y;
     float reciprocal_w;
     float near_test;
-    float screen_x;
-    float screen_y;
-    int pixel_x;
-    int pixel_y;
-
     // Exact lbVector_WorldToScreen near-plane projection followed by the
     // perspective subset of SDK GXProject. cm_803BCB64 uses a 640x480
     // viewport/scissor and aspect 1.2173333.
@@ -389,26 +390,36 @@ static bool headless_camera_point_on_screen(const Mtx view, float fov,
         ((view[2][2] * projected_point.z) +
          ((view[2][0] * projected_point.x) +
           (view[2][1] * projected_point.y)));
-    angle = 0.5F * fov;
-    angle = angle * 0.017453293F;
-    cotangent = 1.0F / tanf(angle);
-    clip_x = eye_point.x * (cotangent / 1.2173333F);
-    clip_y = eye_point.y * cotangent;
+    clip_x = eye_point.x * x_scale;
+    clip_y = eye_point.y * y_scale;
     reciprocal_w = 1.0F / -eye_point.z;
-    screen_x = 320.0F + (reciprocal_w * (clip_x * 320.0F));
-    screen_y = 240.0F + (reciprocal_w * (-clip_y * 240.0F));
-    pixel_x = (int) screen_x;
-    pixel_y = (int) screen_y;
-    return pixel_x >= 0 && pixel_x < 640 && pixel_y >= 0 && pixel_y < 480;
+    *x = 320.0F + (reciprocal_w * (clip_x * 320.0F));
+    *y = 240.0F + (reciprocal_w * (-clip_y * 240.0F));
+}
+
+bool msl_camera_stadium_monitor_fits(const Vec3* point, bool widescreen)
+{
+    Mtx view;
+    Vec3 eye;
+    float fov, x, y;
+    // External/Widescreen/Overwrite CObj Values.asm scales the base aspect.
+    float aspect = widescreen ? 1.2173333F * 320.0F / 219.0F : 1.2173333F;
+    headless_camera_build_view(view, &eye, &fov, false);
+    float cotangent = headless_camera_cotangent(fov);
+    headless_camera_project(view, point, cotangent / aspect, cotangent, &x, &y);
+    // grStadium_801D32D0 switches screens when this 124x80 window clips.
+    return x >= 62.0F && x <= 578.0F && y >= 40.0F && y <= 440.0F;
 }
 
 void msl_camera_publish_match_visibility(Fighter_GObj* const* fighters,
-                                         int fighter_count)
+                                         int fighter_count, bool magnifier_enabled,
+                                         const MslCoreStageEvents* events)
 {
     Mtx view;
     Mtx deadup_view;
     Vec3 eye;
-    float fov;
+    float x_scale = 0.0F;
+    float y_scale = 0.0F;
     float deadup_fov;
     bool view_ready = false;
     bool deadup_view_ready = false;
@@ -418,7 +429,6 @@ void msl_camera_publish_match_visibility(Fighter_GObj* const* fighters,
         Fighter_GObj* gobj = fighters[i];
         Fighter* fp = GET_FIGHTER(gobj);
         CmSubject* subject = fp->x890_cameraBox;
-        Vec3* point;
 
         // The magnifier camera is GX link 0 while fighter drawing is GX link
         // 5. Its vanilla render callback therefore consumes the visibility
@@ -426,11 +436,17 @@ void msl_camera_publish_match_visibility(Fighter_GObj* const* fighters,
         // a new one.
         // refs/melee/src/melee/if/ifmagnify.c::ifMagnify_802FC618
         // refs/melee/src/melee/ft/fighter.c::Fighter_80068E64
+        // ifMagnify_IsHUDVisible also gates the magnifier until the VS HUD
+        // is enabled. The fighter draw still publishes visibility before GO.
         // ifMagnify_802FBBDC reads Player_GetEntity(slot): Nana must not
         // overwrite her leader's bit.
-        if (fp->player_id >= 0 && fp->player_id < 6 && !fp->x221F_b4) {
-            msl_vanilla_magnify_offscreen[fp->player_id] =
-                fp->x221F_b0 && ftLib_80086ED0(gobj);
+        if (magnifier_enabled && fp->player_id >= 0 && fp->player_id < 6 && !fp->x221F_b4) {
+            bool offscreen = fp->x221F_b0;
+            if (events->replay_frame_flags & MSL_REPLAY_FRAME_MAGNIFIER_VISIBILITY) {
+                offscreen = (events->replay_frame_flags &
+                             (MSL_REPLAY_FRAME_OFFSCREEN_P1 << fp->player_id)) != 0;
+            }
+            msl_vanilla_magnify_offscreen[fp->player_id] = offscreen && ftLib_80086ED0(gobj);
         }
 
         // This is the gameplay-visible side effect at the head of
@@ -444,32 +460,47 @@ void msl_camera_publish_match_visibility(Fighter_GObj* const* fighters,
             fp->x221F_b0 = false;
         } else {
             if (!view_ready) {
+                float fov;
                 headless_camera_build_view(view, &eye, &fov, false);
+                y_scale = headless_camera_cotangent(fov);
+                x_scale = y_scale / 1.2173333F;
                 view_ready = true;
             }
-            point = &subject->x1C;
-            fp->x221F_b0 =
-                !headless_camera_point_on_screen(view, fov, point);
+            float x, y;
+            headless_camera_project(view, &subject->x1C, x_scale, y_scale, &x, &y);
+            fp->x221F_b0 = (int) x < 0 || (int) x >= 640 || (int) y < 0 || (int) y >= 480;
         }
 
-        if (fp->x2220_b7 && !fp->x221F_b3 &&
-            !msl_slippi_skip_screen_ko_model() &&
-            (!msl_core_freezes_dead_up_fall_physics() ||
-             msl_core_needs_screen_ko_model()))
-        {
-            Mtx inverse;
-
-            if (!deadup_view_ready) {
-                headless_camera_build_view(deadup_view, &eye, &deadup_fov,
-                                           true);
-                deadup_view_ready = true;
+        if (fp->x2220_b7 && !fp->x221F_b3) {
+            const bool frozen = msl_core_freezes_dead_up_fall_physics();
+            Vec3 model_pos = fp->cur_pos;
+            bool publish = false;
+            if (!msl_slippi_skip_screen_ko_model() &&
+                (!frozen || msl_core_needs_screen_ko_model())) {
+                Mtx inverse;
+                if (!deadup_view_ready) {
+                    headless_camera_build_view(deadup_view, &eye, &deadup_fov, true);
+                    deadup_view_ready = true;
+                }
+                publish = PSMTXInverse(deadup_view, inverse);
+                if (publish) {
+                    PSMTXMultVec(inverse, &fp->mv.co.unk_deadup.x50, &model_pos);
+                }
             }
-            if (PSMTXInverse(deadup_view, inverse)) {
-                Vec3 model_pos;
-                PSMTXMultVec(inverse, &fp->mv.co.unk_deadup.x50, &model_pos);
+            if (!frozen && events->screen_ko_mask && fp->player_id < MSL_CORE_MAX_PLAYERS) {
+                // Pre-Frame captures the preceding retail draw's XY publication.
+                // The client camera and rollback schedule can change this write.
+                unsigned slot = fp->player_id + MSL_CORE_MAX_PLAYERS * fp->x221F_b4;
+                if (events->screen_ko_mask & (1U << slot)) {
+                    model_pos.x = events->screen_ko_xy[slot][0];
+                    model_pos.y = events->screen_ko_xy[slot][1];
+                    publish = true;
+                }
+            }
+            if (publish) {
                 // FreezeDeadUpFallPhysics/UpdateModelPos.asm replaces
                 // the render callback's physics write with a JObj write.
-                if (!msl_core_freezes_dead_up_fall_physics()) {
+                if (!frozen) {
                     fp->cur_pos = model_pos;
                 }
                 HSD_JObjSetTranslate(gobj->hsd_obj, &model_pos);
@@ -480,8 +511,8 @@ void msl_camera_publish_match_visibility(Fighter_GObj* const* fighters,
 
 bool ifMagnify_802FC998(s32 slot)
 {
-    HSD_GObj* gobj = Player_GetEntity(slot);
-    Fighter* fp;
+    u8 profile = msl_core_brawl_offscreen_damage();
+    Vec3 position;
 
     // Slippi netplay replaces Fighter_8006A360's call at 0x8006A880 with
     // BrawlOffscreenDamage. It deliberately removes the render-owned vanilla
@@ -492,21 +523,29 @@ bool ifMagnify_802FC998(s32 slot)
     // refs/melee/src/melee/if/ifmagnify.c::{ifMagnify_802FBBDC,
     //     ifMagnify_802FC998}
     // refs/melee/src/melee/ft/fighter.c::Fighter_8006A360
-    if (!msl_core_has_brawl_offscreen_damage()) {
+    if (profile == MSL_OFFSCREEN_MAGNIFIER) {
         return slot >= 0 && slot < 6 &&
                msl_vanilla_magnify_offscreen[slot];
     }
-    if (gobj == NULL) {
-        return false;
+    if (profile == MSL_OFFSCREEN_PLAYER_POS) {
+        // The first Slippi 3.6 hook reads the player block's published pose.
+        Player_LoadPlayerCoords(slot, &position);
+    } else {
+        HSD_GObj* gobj = Player_GetEntity(slot);
+        if (gobj == NULL) {
+            return false;
+        }
+        Fighter* fp = GET_FIGHTER(gobj);
+        if (fp->x221F_b1 || fp->motion_id == ftCo_MS_DeadUpStar ||
+            fp->motion_id == ftCo_MS_DeadUpFall)
+        {
+            return false;
+        }
+        position = fp->cur_pos;
     }
-    fp = GET_FIGHTER(gobj);
-    if (fp->x221F_b1 || fp->motion_id == ftCo_MS_DeadUpStar ||
-        fp->motion_id == ftCo_MS_DeadUpFall)
-    {
-        return false;
-    }
-    return fp->cur_pos.x < Stage_GetCamBoundsLeftOffset() ||
-           fp->cur_pos.x > Stage_GetCamBoundsRightOffset() ||
-           fp->cur_pos.y > Stage_GetCamBoundsTopOffset() ||
-           fp->cur_pos.y < Stage_GetCamBoundsBottomOffset();
+    const StageInfo* stage = &stage_info;
+    return position.x < stage->cam_info.cam_bounds.left + stage->cam_info.cam_x_offset ||
+           position.x > stage->cam_info.cam_bounds.right + stage->cam_info.cam_x_offset ||
+           position.y > stage->cam_info.cam_bounds.top + stage->cam_info.cam_y_offset ||
+           position.y < stage->cam_info.cam_bounds.bottom + stage->cam_info.cam_y_offset;
 }

@@ -7,7 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <baselib/random.h>
+#include <ft/ftcommon.h>
 #include <ft/types.h>
+#include <mp/mpcoll.h>
+#include <pl/player.h>
 
 static _Thread_local MslCoreSlippiState* msl_bound_slippi_state;
 
@@ -48,8 +51,8 @@ void msl_slippi_stage_events_begin(const MslCoreStageEvents* events)
         (events->replay_frame_flags & MSL_REPLAY_FRAME_SKIP_RENDER) != 0;
     msl_bound_slippi_state->fighter_pre_random_seed =
         events->fighter_pre_random_seed;
-    memcpy(msl_bound_slippi_state->cpu_inputs, events->cpu_inputs,
-           sizeof(events->cpu_inputs));
+    memcpy(msl_bound_slippi_state->fighter_inputs, events->fighter_inputs,
+           sizeof(events->fighter_inputs));
 }
 
 bool msl_slippi_fod_platform_height(u8 platform, f32 source_height,
@@ -107,15 +110,15 @@ void msl_slippi_apply_fighter_pre_random_seed(void)
     }
 }
 
-void msl_slippi_apply_cpu_input(struct Fighter* fp)
+void msl_slippi_apply_fighter_input(struct Fighter* fp)
 {
-    MslReplayCpuInput* input;
+    MslReplayFighterInput* input;
     if (fp->player_id >= MSL_CORE_MAX_PLAYERS) {
         return;
     }
-    input = &msl_bound_slippi_state->cpu_inputs[fp->player_id];
-    if (input->kind != (fp->x221F_b4 ? MSL_REPLAY_CPU_INPUT_FOLLOWER
-                                    : MSL_REPLAY_CPU_INPUT_LEADER)) {
+    input = &msl_bound_slippi_state->fighter_inputs[fp->player_id];
+    u8 role = fp->x221F_b4 ? MSL_REPLAY_INPUT_FOLLOWER : MSL_REPLAY_INPUT_LEADER;
+    if ((input->kind & (MSL_REPLAY_INPUT_LEADER | MSL_REPLAY_INPUT_FOLLOWER)) != role) {
         return;
     }
     // Playback/Core/RestoreGameFrame.asm, before input edges and timers.
@@ -125,9 +128,24 @@ void msl_slippi_apply_cpu_input(struct Fighter* fp)
     fp->input.cstick.y = input->c_y;
     fp->input.x650 = input->trigger;
     fp->input.held_inputs = input->buttons;
-    if (input->kind == MSL_REPLAY_CPU_INPUT_LEADER) {
+    if (input->kind & MSL_REPLAY_INPUT_RESTORE_SEED) {
         // CPU leader validation also restores the RNG observation.
         *seed_ptr = input->random_seed;
+    }
+    if (input->kind & MSL_REPLAY_INPUT_RESET_SPAWN_COLLISION) {
+        // RestoreGameFrame corrects collision and entry state on the first
+        // playback frame, including playback without resync.
+        if ((input->kind & MSL_REPLAY_INPUT_AIRBORNE_SPAWN) &&
+            fp->ground_or_air == GA_Ground)
+        {
+            ftCommon_8007D5D4(fp);
+            fp->coll_data.floor.index = -1;
+        }
+        fp->coll_data.cur_pos = fp->cur_pos;
+        fp->coll_data.last_pos = fp->cur_pos;
+        fp->coll_data.x38 = mpColl_804D64AC;
+        fp->mv.co.entry.x4 = fp->cur_pos.y;
+        Player_80032828(fp->player_id, fp->x221F_b4, &fp->cur_pos);
     }
     input->kind = 0;
 }

@@ -13,19 +13,21 @@ static MslCoreGameData game_data;
 static MslCoreMatch match;
 static MslCoreMatch copy;
 
-static int check_input(MslCoreMatch* target, const MslReplayCpuInput* input)
+static int check_input(MslCoreMatch* target, const MslReplayFighterInput* input)
 {
     Fighter* fp = target->fighters[1]->user_data;
-    bool follower = input->kind == MSL_REPLAY_CPU_INPUT_FOLLOWER;
+    bool follower = (input->kind & MSL_REPLAY_INPUT_FOLLOWER) != 0;
     msl_core_bind_match(target);
     msl_slippi_state_bind(&target->slippi);
-    uint32_t expected_seed = follower ? *seed_ptr : input->random_seed;
+    uint32_t expected_seed = (input->kind & MSL_REPLAY_INPUT_RESTORE_SEED)
+                                 ? input->random_seed
+                                 : *seed_ptr;
     // Both fighters share the port. Only the matching fighter consumes the input.
     fp->x221F_b4 = !follower;
-    msl_slippi_apply_cpu_input(fp);
-    if (target->slippi.cpu_inputs[2].kind != input->kind) return -1;
+    msl_slippi_apply_fighter_input(fp);
+    if (target->slippi.fighter_inputs[2].kind != input->kind) return -1;
     fp->x221F_b4 = follower;
-    msl_slippi_apply_cpu_input(fp);
+    msl_slippi_apply_fighter_input(fp);
     fp->x221F_b4 = 0;
     if (memcmp(&fp->input.lstick.x, &input->main_x, sizeof(float)) ||
         memcmp(&fp->input.lstick.y, &input->main_y, sizeof(float)) ||
@@ -34,9 +36,9 @@ static int check_input(MslCoreMatch* target, const MslReplayCpuInput* input)
         memcmp(&fp->input.x650, &input->trigger, sizeof(float)) ||
         fp->input.held_inputs != input->buttons ||
         *seed_ptr != expected_seed ||
-        target->slippi.cpu_inputs[2].kind)
+        target->slippi.fighter_inputs[2].kind)
     {
-        fprintf(stderr, "recorded CPU input lost bits or port ownership\n");
+        fprintf(stderr, "recorded fighter input lost bits or port ownership\n");
         return -1;
     }
     return 0;
@@ -49,7 +51,7 @@ int main(int argc, char** argv)
     MslCoreStageEvents events = { 0 };
     MslCoreStageEvents decoded;
     uint8_t wire[sizeof(events)] = { 0 };
-    MslReplayCpuInput* sample = &events.cpu_inputs[2];
+    MslReplayFighterInput* sample = &events.fighter_inputs[2];
     void* saved;
     size_t size;
     size_t written;
@@ -80,15 +82,15 @@ int main(int argc, char** argv)
     sample->trigger = 0.3125F;
     sample->buttons = 0x80000100U;
     sample->random_seed = 0x89abcdefU;
-    sample->kind = MSL_REPLAY_CPU_INPUT_LEADER;
+    sample->kind = MSL_REPLAY_INPUT_LEADER | MSL_REPLAY_INPUT_RESTORE_SEED;
     for (size_t i = 0; i < 7; ++i) {
         uint32_t bits;
         memcpy(&bits, (const uint8_t*) sample + i * 4, 4);
-        msl_core_put_le32(wire + offsetof(MslCoreStageEvents, cpu_inputs) +
+        msl_core_put_le32(wire + offsetof(MslCoreStageEvents, fighter_inputs) +
                              2 * sizeof(*sample) + i * 4, bits);
     }
-    wire[offsetof(MslCoreStageEvents, cpu_inputs) +
-         2 * sizeof(*sample) + offsetof(MslReplayCpuInput, kind)] = sample->kind;
+    wire[offsetof(MslCoreStageEvents, fighter_inputs) +
+         2 * sizeof(*sample) + offsetof(MslReplayFighterInput, kind)] = sample->kind;
     msl_core_decode_stage_events(&decoded, wire);
     if (memcmp(&decoded, &events, sizeof(events))) return 1;
     msl_slippi_state_bind(&match.slippi);
@@ -101,13 +103,16 @@ int main(int argc, char** argv)
         msl_core_match_restore(&match, saved, written) ||
         check_input(&match, sample)) return 1;
     free(saved);
-    sample->kind = MSL_REPLAY_CPU_INPUT_FOLLOWER;
+    sample->kind = MSL_REPLAY_INPUT_FOLLOWER;
     sample->random_seed = 0x01234567U;
+    msl_slippi_stage_events_begin(&events);
+    if (check_input(&match, sample)) return 1;
+    sample->kind = MSL_REPLAY_INPUT_LEADER;
     msl_slippi_stage_events_begin(&events);
     if (check_input(&match, sample)) return 1;
     config.players[1].cpu_level = 0;
     if (msl_core_match_reset(&match, &game_data, &config, &input) ||
-        match.slippi.cpu_inputs[2].kind ||
+        match.slippi.fighter_inputs[2].kind ||
         Player_GetPlayerSlotType(2) != Gm_PKind_Human) return 1;
     msl_core_match_destroy(&copy);
     msl_core_match_destroy(&match);
