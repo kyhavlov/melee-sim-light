@@ -827,7 +827,7 @@ static HSD_JObj* get_jobj_inline(float phi_f0)
     return jobj;
 }
 
-Ground_GObj* Ground_GetStageGObj(int map_id)
+static Ground_GObj* msl_ground_create_actor(int map_id, bool register_map)
 {
     StageInfo* stageinfo = &stage_info;
     float phi_f0;
@@ -897,7 +897,9 @@ Ground_GObj* Ground_GetStageGObj(int map_id)
         archive = grDatFiles_801C6330(map_id);
         temp_r24 = archive->unk4->unk8[map_id].unk0;
         temp_r23 = HSD_JObjLoadJoint(temp_r24);
-        Ground_801C34AC(map_id, temp_r23, temp_r24);
+        if (register_map) {
+            Ground_801C34AC(map_id, temp_r23, temp_r24);
+        }
         if (stageinfo->param != NULL) {
             phi_f0 = stageinfo->param->x0;
         } else {
@@ -955,9 +957,23 @@ Ground_GObj* Ground_GetStageGObj(int map_id)
     }
     HSD_GObj_SetupProc(gobj, &Ground_801C1CD0, 1);
     HSD_GObj_SetupProc(gobj, &Ground_801C1D38, 4);
-    Ground_801C2BBC(gobj, map_id);
+    if (register_map) {
+        Ground_801C2BBC(gobj, map_id);
+    }
     return gobj;
 }
+
+Ground_GObj* Ground_GetStageGObj(int map_id)
+{
+    return msl_ground_create_actor(map_id, true);
+}
+
+#ifdef MSL_CORE_NATIVE
+Ground_GObj* msl_ground_create_unregistered_actor(int map_id)
+{
+    return msl_ground_create_actor(map_id, false);
+}
+#endif
 
 HSD_GObj* Ground_801C1A20(HSD_Joint* arg0, s32 arg1)
 {

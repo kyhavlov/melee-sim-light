@@ -3,6 +3,8 @@
 #include "runtime/scalar.h"
 #include "runtime/viewer.h"
 #include "gr/ground.h"
+#include "mp/mplib.h"
+#include "mp/types.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +27,7 @@ int main(int argc, char** argv)
     size_t arena_used, frozen_used, allocations, snapshot_size;
     void* snapshot;
     unsigned types = 0, phases = 0;
-    int previous = -1, frame, i;
+    int previous = -1, frame = 0, i;
     if (argc != 2) return 2;
     config.stage_id = MSL_STAGE_POKEMON_STADIUM;
     config.frame_id = -123;
@@ -38,6 +40,16 @@ int main(int argc, char** argv)
     if (msl_core_game_data_init(&data, argv[1])) return 1;
     for (i = 0; i < 3; ++i)
         if (msl_core_match_init(&matches[i], &data, &config, &input)) return 1;
+    msl_core_bind_match(&matches[0]);
+    // The rotating platform is still at its DAT coordinates before activation.
+    const MapJoint* rotating = mpGetGroundCollJoint()[0].inner;
+    const MapCollData* collision = mpLib_8004D164();
+    const float scale = Ground_801C0498();
+    for (i = rotating->vtx_start; i < rotating->vtx_start + rotating->vtx_count; ++i) {
+        float x, y;
+        mpVtxGetPos(i, &x, &y);
+        if (x != collision->verts[i].x * scale || y != collision->verts[i].y * scale) goto fail;
+    }
     arena_used = matches[0].memory.used;
     allocations = matches[0].memory.allocation_count;
     snapshot_size = msl_core_match_save_size(&matches[0]);
@@ -64,7 +76,16 @@ int main(int argc, char** argv)
             static const int screens[] = { [3] = 3, [4] = 4, [5] = 2, [6] = 6, [9] = 5 };
             Ground* stadium = controller(&matches[0]);
             Ground* display = Ground_801C2BA4(1)->user_data;
-            if (display->u.display.xE4 != screens[stadium->u.stadium.xDE]) goto fail;
+            if (display->u.display.xE4 != screens[stadium->u.stadium.xDE] ||
+                display->u.display.xF4 == NULL ||
+                display->u.display.xF4->x8 != 0) goto fail;
+            for (i = 1; i < 3; ++i) {
+                msl_core_bind_match(&matches[i]);
+                Ground* other_display = Ground_801C2BA4(1)->user_data;
+                if (other_display->u.display.xF4 == NULL ||
+                    other_display->u.display.xF4 == display->u.display.xF4 ||
+                    other_display->u.display.xF4->x8 != 0) goto fail;
+            }
         }
         for (i = 1; i < 3; ++i) {
             Ground* reference = controller(&matches[0]);

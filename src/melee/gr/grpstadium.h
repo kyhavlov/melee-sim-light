@@ -19,6 +19,9 @@ typedef enum {
 /* 1D10CC */ void grStadium_OnStart(void);
 /* 1D10F0 */ bool grStadium_801D10F0(void);
 /* 1D10F8 */ Ground_GObj* grStadium_801D10F8(StadiumGrType);
+#ifdef MSL_CORE_NATIVE
+void msl_stadium_reserve_transformations(void);
+#endif
 /* 1D11E4 */ void fn_801D11E4(Ground_GObj*);
 /* 1D1290 */ void grStadium_801D1290(Ground_GObj*);
 /* 1D1388 */ bool grStadium_801D1388(Ground_GObj* gobj);

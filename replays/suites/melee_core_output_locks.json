@@ -4395,7 +4395,7 @@
       "expected": {
         "native": {
           "frames": 6803,
-          "actual_output_fingerprint": "8b0f454c7e9fc324"
+          "actual_output_fingerprint": "adb0e916a2d32aa4"
         }
       }
     },
@@ -4404,7 +4404,7 @@
       "expected": {
         "native": {
           "frames": 8181,
-          "actual_output_fingerprint": "967049e1a44cd48c"
+          "actual_output_fingerprint": "67f1823c409e950c"
         }
       }
     },
@@ -4413,7 +4413,7 @@
       "expected": {
         "native": {
           "frames": 6372,
-          "actual_output_fingerprint": "8b33bf6a33559c09"
+          "actual_output_fingerprint": "ae72998a1b114489"
         }
       }
     },
@@ -4422,7 +4422,7 @@
       "expected": {
         "native": {
           "frames": 7369,
-          "actual_output_fingerprint": "1e4b72bd4e9b87d5"
+          "actual_output_fingerprint": "3e47d0c6266c33d5"
         }
       }
     },
@@ -4431,7 +4431,7 @@
       "expected": {
         "native": {
           "frames": 7224,
-          "actual_output_fingerprint": "9746ad1894451f7b"
+          "actual_output_fingerprint": "6fd3223ac0a42c7b"
         }
       }
     },
@@ -4440,7 +4440,7 @@
       "expected": {
         "native": {
           "frames": 14238,
-          "actual_output_fingerprint": "60516b5c0c4e467c"
+          "actual_output_fingerprint": "6a43ef92f496e07c"
         }
       }
     },

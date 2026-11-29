@@ -10,6 +10,7 @@
 #include <sysdolphin/baselib/fog.h>
 #include <sysdolphin/baselib/gobjgxlink.h>
 #include <sysdolphin/baselib/gobjobject.h>
+#include <sysdolphin/baselib/gobjplink.h>
 #include <sysdolphin/baselib/gobjproc.h>
 #include <sysdolphin/baselib/gobjuserdata.h>
 #include <sysdolphin/baselib/jobj.h>
@@ -35,6 +36,7 @@
 #include <melee/lb/lblanguage.h>
 #include <melee/lb/lbspdisplay.h>
 #include <melee/lb/lbvector.h>
+#include <melee/mp/mpisland.h>
 #include <melee/mp/mplib.h>
 #include <melee/pl/player.h>
 #ifdef MSL_CORE_HOSTED
@@ -290,6 +292,11 @@ void grStadium_801D1290(Ground_GObj* gobj)
 #ifdef MSL_CORE_HOSTED
     // Screen transitions consume RNG; image and text objects stay absent.
     grStadium_801D2278(gobj);
+    if (msl_core_active_match()->config.stage_flags &
+        MSL_STAGE_STADIUM_TRANSFORMATIONS)
+    {
+        Ground_801C10B8(gobj, fn_801D11E4);
+    }
     return;
 #else
     HSD_MObj* mobj;
@@ -2071,6 +2078,38 @@ char* datfiles[] = {
     "GrPs3.dat",
     "GrPs4.dat",
 };
+
+#ifdef MSL_CORE_NATIVE
+static Ground_GObj* msl_stadium_reserve_actor(int map_id)
+{
+    Ground_GObj* actor = msl_ground_create_unregistered_actor(map_id);
+    HSD_ASSERT(2091, actor != NULL);
+    grAnime_801C8138(actor, map_id, 0);
+    HSD_GObj_SetupProc(actor, grPs_803E126C[map_id].callback2, 4);
+    return actor;
+}
+
+void msl_stadium_reserve_transformations(void)
+{
+    static const int map_ids[] = { 3, 4, 9, 6 };
+    msl_mp_island_reserve_dynamic();
+    for (size_t i = 0; i < ARRAY_SIZE(map_ids); ++i) {
+        int map_id = map_ids[i];
+        grDatFiles_801C6038(datfiles[i], 1, 0);
+        // OnInit binds and moves collision joints. The CPU can see their
+        // islands even while disabled, so reserve the actor resources alone.
+        Ground_GObj* actor = msl_stadium_reserve_actor(map_id);
+        if (map_id == 9) {
+            Ground_GObj* platform = msl_stadium_reserve_actor(7);
+            Ground_GObj* platform_end = msl_stadium_reserve_actor(8);
+            HSD_GObjPLink_80390228(platform_end);
+            HSD_GObjPLink_80390228(platform);
+        }
+        HSD_GObjPLink_80390228(actor);
+        grAnime_801C65B0(grDatFiles_801C6330(map_id));
+    }
+}
+#endif
 
 static struct VecScalar {
     Vec3 vec;

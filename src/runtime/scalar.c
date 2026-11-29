@@ -14,7 +14,6 @@
 #include "ft/ftdevice.h"
 #include "ft/ftdynamics.h"
 #include "ft/ftlib.h"
-#include "gr/granime.h"
 #include "gr/grdatfiles.h"
 #include "gr/grizumi.h"
 #include "gr/ground.h"
@@ -28,7 +27,6 @@
 #include "lb/lbarchive.h"
 #include "lb/lbspdisplay.h"
 #include "mp/mpcoll.h"
-#include "mp/mpisland.h"
 #include "mp/mplib.h"
 #include "mp/types.h"
 #include "pl/player.h"
@@ -1260,23 +1258,7 @@ static int match_construct(MslCoreMatch* match,
 #ifdef MSL_CORE_NATIVE
     if (spec->external_id == MSL_CORE_STAGE_POKEMON_STADIUM &&
         (match->config.stage_flags & MSL_STAGE_STADIUM_TRANSFORMATIONS)) {
-        static const int map_ids[] = { 3, 4, 9, 6 };
-        static const char* archives[] = {
-            "GrPs1.dat", "GrPs2.dat", "GrPs3.dat", "GrPs4.dat"
-        };
-        int transformation;
-        // Reach every actor's archive and allocation classes before sealing;
-        // gameplay reuses the released objects when the source spawns it.
-        msl_mp_island_reserve_dynamic();
-        for (transformation = 0; transformation < 4; ++transformation) {
-            HSD_GObj* actor;
-            UnkArchiveStruct* archive;
-            grDatFiles_801C6038((void*) archives[transformation], 1, 0);
-            archive = grDatFiles_801C6330(map_ids[transformation]);
-            actor = grStadium_801D10F8(map_ids[transformation]);
-            Ground_801C4A08(actor);
-            grAnime_801C65B0(archive);
-        }
+        msl_stadium_reserve_transformations();
     }
 #endif
     configure_headless_ground_schedule(match, spec);
