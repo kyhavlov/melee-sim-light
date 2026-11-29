@@ -341,18 +341,28 @@ void hsdFreeMemPiece(void* mem, s32 size)
     }
 }
 
+static void msl_reserve_class_pieces(HSD_MemoryEntry* entry, u32 minimum_free)
+{
+    if (entry->nb_free >= minimum_free) {
+        return;
+    }
+
+    u32 count = minimum_free - entry->nb_free;
+    u8* pieces = HSD_MemAlloc(count * entry->size);
+    HSD_ASSERT(0x1002, pieces != NULL);
+    // Add the deficit directly. hsdAllocMemPiece would reuse the existing
+    // reserve and can take pieces from another size class.
+    entry->nb_alloc += count;
+    for (u32 i = 0; i < count; ++i) {
+        hsdFreeMemPiece(pieces + i * entry->size, entry->size);
+    }
+}
+
 void hsdPreallocateMemPieces(u32 minimum_free)
 {
-    // The reserve is a per-fighter bound, so four ports of the same expensive
-    // fighter can ask for four times the one-port figure: four-Samus air
-    // grapple-catches need 320 pieces per reached size class. This scratch
-    // array only has to outlast the reserve loop below.
-    enum { MAXIMUM_RESERVE = 512 };
-    void* pieces[MAXIMUM_RESERVE];
     s32 size_class_count = nb_memory_list;
     s32 i;
 
-    HSD_ASSERT(0x1000, minimum_free <= MAXIMUM_RESERVE);
     // Class objects use a shared size-class allocator that otherwise grows
     // lazily from HSD_MemAlloc. Populate runtime headroom for the size classes
     // that construction actually reached; hsdNew/hsdDelete keep the ordinary
@@ -364,9 +374,6 @@ void hsdPreallocateMemPieces(u32 minimum_free)
 #else
         HSD_MemoryEntry* entry = GetMemoryEntry(i);
 #endif
-        u32 needed;
-        u32 j;
-
 #ifdef MSL_CORE_NATIVE
         if (entry == NULL) {
             continue;
@@ -405,16 +412,7 @@ void hsdPreallocateMemPieces(u32 minimum_free)
             }
         }
 #endif
-        needed = entry->nb_free < minimum_free
-                     ? minimum_free - entry->nb_free
-                     : 0;
-        for (j = 0; j < needed; ++j) {
-            pieces[j] = hsdAllocMemPiece((i + 1) * 32);
-            HSD_ASSERT(0x1002, pieces[j] != NULL);
-        }
-        for (j = 0; j < needed; ++j) {
-            hsdFreeMemPiece(pieces[j], (i + 1) * 32);
-        }
+        msl_reserve_class_pieces(entry, minimum_free);
     }
 }
 
@@ -422,21 +420,7 @@ void hsdPreallocateMemPieces(u32 minimum_free)
 void msl_class_reserve_pieces(s32 size, u32 minimum_free)
 {
     HSD_MemoryEntry* entry = GetMemoryEntry((size + 31) / 32 - 1);
-    HSD_FreeList* pieces = NULL;
-    u32 needed = entry->nb_free < minimum_free ? minimum_free - entry->nb_free : 0;
-    // Keep temporary pieces live until the source free list has grown to its
-    // initialization bound. Only this reached size class receives the reserve.
-    while (needed-- != 0) {
-        HSD_FreeList* piece = hsdAllocMemPiece(size);
-        HSD_ASSERT(0x1003, piece != NULL);
-        piece->next = pieces;
-        pieces = piece;
-    }
-    while (pieces != NULL) {
-        HSD_FreeList* next = pieces->next;
-        hsdFreeMemPiece(pieces, size);
-        pieces = next;
-    }
+    msl_reserve_class_pieces(entry, minimum_free);
 }
 #endif
 
