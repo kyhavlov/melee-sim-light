@@ -266,7 +266,12 @@ static int msl_test_costume_hat_lifetime(FighterKind alternate)
         // its Mewtwo hat and seven inserted joints. Both copied fighters are
         // present in this four-player match.
         ftKb_SpecialN_800F5D04(msl_test_match.fighters[0], false);
-        ftKb_SpecialN_800F1BAC(msl_test_match.fighters[0], copies[cycle % 2], false);
+        FighterKind kind = copies[cycle % 2];
+        ftKb_SpecialN_800F1BAC(msl_test_match.fighters[0], kind, false);
+        if (kind == FTKIND_PURIN) {
+            MSL_TEST_CHECK(msl_test_fighter(0)->fv.kb.hat.kind == kind);
+            MSL_TEST_CHECK(msl_test_fighter(0)->dynamics_num == 0);
+        }
         MSL_TEST_CHECK(msl_test_step(&msl_test_neutral) == 0);
         MSL_TEST_CHECK(msl_test_fighter(2)->fv.kb.hat.kind == FTKIND_MEWTWO);
     }

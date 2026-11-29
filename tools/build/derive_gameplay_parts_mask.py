@@ -8,9 +8,7 @@ The admitted set is the union of:
     hurtbox owners (x30), dynamics chains (x2C), model-desc anchors
     (x8->x10..x14: anim root, and throw/item attach bones), the x34 shield
     bone, and the x54 effect-anchor cycle;
-  - every Create Hitbox bone reachable from the fighter's subaction
-    scripts (a cold hitbox part has no world matrix, so its capsule
-    whiffs at the origin);
+  - the hitbox and wind emitter bones used by the fighter's subaction scripts;
   - every skeleton ancestor of the above (the compact loader requires an
     ancestor-closed keep set; see msl_core_HSD_JObjLoadJointFiltered).
 
@@ -78,6 +76,7 @@ FT_EVENT_WORDS = [
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 2, 1, 4,
 ]
 CREATE_HITBOX_OPCODE = 11
+WIND_EFFECT_OPCODE = 58
 
 FTPART_INVALID = 0xFF
 NCANON = 54  # FtPart_TopN .. FtPart_TransN2
@@ -290,17 +289,8 @@ def ecb_parts(path, root_name):
     return parts
 
 
-def subaction_hitbox_parts(path, root_name, count, p2j, parts_num):
-    """Part indices carrying Create Hitbox capsules in any subaction script.
-
-    Walks every fighter subaction command stream (following Subroutine and
-    Goto edges) and collects the bone field of each Create Hitbox event
-    (opcode 11). use_common_bone_ids routes the id through part_to_joint,
-    matching ftAction_8007121C's fp->parts[...] placement; a hitbox whose
-    part is masked cold never gets a world matrix, so its capsule sits at
-    the origin and silently whiffs (found via Samus bair's 14% sweetspot
-    on part 18).
-    """
+def subaction_parts(path, root_name, count, p2j, parts_num):
+    """Collect gameplay bones from subaction scripts, including called scripts."""
     data, roots, relocs = load_dat(path)
     ft = roots[root_name]
     if ft + 0xC not in relocs:
@@ -336,11 +326,14 @@ def subaction_hitbox_parts(path, root_name, count, p2j, parts_num):
                 bone = (word >> 11) & 0xFF
                 if (word >> 10) & 1:  # use_common_bone_ids
                     bone = p2j[bone]
-                # Raw ids past the skeleton (e.g. Samus zair's beam-tip
-                # slot 139) are runtime-anchored article joints, not
-                # admission-gated skeleton parts.
-                if bone != FTPART_INVALID and bone < parts_num:
-                    parts.add(bone)
+            elif op == WIND_EFFECT_OPCODE:
+                # ftAction_80073118 passes the raw bone to ftCo_8009E714.
+                bone = word & 0xFF
+            else:
+                bone = FTPART_INVALID
+            # Runtime-anchored article slots lie beyond the costume skeleton.
+            if bone != FTPART_INVALID and bone < parts_num:
+                parts.add(bone)
             off += 4 * FT_EVENT_WORDS[op - 10]
     return parts
 
@@ -358,8 +351,8 @@ def derive(name, common, canon):
 
     bones, dyn = ftdata_parts(f'data/raw/Pl{prefix}.dat', root)
     bones |= ecb_parts(f'data/raw/Pl{prefix}.dat', root)
-    bones |= subaction_hitbox_parts(f'data/raw/Pl{prefix}.dat', root,
-                                    SUBACTION_COUNTS[kind], p2j, parts_num)
+    bones |= subaction_parts(f'data/raw/Pl{prefix}.dat', root,
+                            SUBACTION_COUNTS[kind], p2j, parts_num)
     order, parents = skeleton(f'data/raw/Pl{prefix}Nr.dat')
     phys = [p for p in range(parts_num) if p not in excl]
     assert len(phys) == len(order), (name, len(phys), len(order))

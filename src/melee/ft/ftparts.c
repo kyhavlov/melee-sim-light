@@ -35,8 +35,8 @@
 #include "runtime/source_state.h"
 // GALE01 part admission for the supported headless domain. The table closes
 // source-owned hit/hurt/contact descriptors, ECB/IK and dynamics chains,
-// capture/throw and article attachments, character-special anchors, and every
-// skeleton ancestor. Source owners: ft/{ftaction.c,ftcoll.c,ftdynamics.c,
+// capture/throw and article attachments, wind emitters, character-special
+// anchors, and every skeleton ancestor. Source owners: ft/{ftaction.c,ftcoll.c,ftdynamics.c,
 // ft_0899.c,ft_0CDD.c}, ft/chara/ftCommon/ftCo_Attack100.c, and the supported
 // character/item callsites that address fp->parts directly.
 // Rows for new characters are derived from PlCo.dat/Pl<Xx>.dat by
@@ -193,17 +193,18 @@ static const u8 gameplay_part_masks[FTKIND_MAX][MAX_FT_PARTS] = {
         [56] = 1, [57] = 1, [58] = 1, [65] = 1, [66] = 1, [67] = 1,
         [68] = 1,
     },
-    // ganon: 54 live / 30 cold of 84 parts
+    // ganon: 55 live / 29 cold of 84 parts
     [FTKIND_GANON] = {
         [0] = 1, [1] = 1, [2] = 1, [3] = 1, [4] = 1, [5] = 1,
-        [6] = 1, [7] = 1, [8] = 1, [9] = 1, [11] = 1, [12] = 1,
-        [13] = 1, [14] = 1, [15] = 1, [17] = 1, [18] = 1, [20] = 1,
-        [21] = 1, [22] = 1, [23] = 1, [24] = 1, [25] = 1, [26] = 1,
-        [27] = 1, [28] = 1, [37] = 1, [38] = 1, [39] = 1, [40] = 1,
-        [41] = 1, [42] = 1, [43] = 1, [44] = 1, [45] = 1, [46] = 1,
-        [47] = 1, [48] = 1, [49] = 1, [50] = 1, [51] = 1, [52] = 1,
-        [53] = 1, [54] = 1, [64] = 1, [65] = 1, [66] = 1, [67] = 1,
-        [68] = 1, [69] = 1, [78] = 1, [79] = 1, [80] = 1, [82] = 1,
+        [6] = 1, [7] = 1, [8] = 1, [9] = 1, [10] = 1, [11] = 1,
+        [12] = 1, [13] = 1, [14] = 1, [15] = 1, [17] = 1, [18] = 1,
+        [20] = 1, [21] = 1, [22] = 1, [23] = 1, [24] = 1, [25] = 1,
+        [26] = 1, [27] = 1, [28] = 1, [37] = 1, [38] = 1, [39] = 1,
+        [40] = 1, [41] = 1, [42] = 1, [43] = 1, [44] = 1, [45] = 1,
+        [46] = 1, [47] = 1, [48] = 1, [49] = 1, [50] = 1, [51] = 1,
+        [52] = 1, [53] = 1, [54] = 1, [64] = 1, [65] = 1, [66] = 1,
+        [67] = 1, [68] = 1, [69] = 1, [78] = 1, [79] = 1, [80] = 1,
+        [82] = 1,
     },
     // pikachu: 35 live / 18 cold of 53 parts
     [FTKIND_PIKACHU] = {

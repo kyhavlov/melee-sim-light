@@ -442,24 +442,26 @@ void ftCo_8009D704(Fighter* fp)
 void ftCo_8009D81C(Fighter* fp)
 {
     KirbyHatStruct* hat = ft_80459B88.hats[FTKIND_YOSHI];
+    ftDynamics* dynamics = hat->hat_dynamics[3];
     PAD_STACK(2 * 4);
-    fp->dynamics_num = hat->hat_dynamics[3]->dynamicsNum;
-    HSD_ASSERTREPORT(364, fp->dynamics_num < Ft_Dynamics_NumMax,
+    HSD_ASSERTREPORT(364, dynamics->dynamicsNum < Ft_Dynamics_NumMax,
                      "fighter dynamics num over!\n");
-    {
-        ssize_t i;
-        for (i = 0; i < fp->dynamics_num; i++) {
-            s32 bone_id =
-                hat->hat_dynamics[3]->ftDynamicBones->array[i].bone_id;
-            msl_fighter_set_part_flag_b0(fp, bone_id, true);
-            lb_8000FD48(
-                fp->parts[bone_id].joint, &fp->dynamic_bone_sets[i].dyn_desc,
-                hat->hat_dynamics[3]->ftDynamicBones->array[i].dyn_desc.count);
-            fp->dynamic_bone_sets[i].bone_id = FtPart_TopN;
-            lb_80011710(
-                &hat->hat_dynamics[3]->ftDynamicBones->array[i].dyn_desc,
-                &fp->dynamic_bone_sets[i].dyn_desc);
+    fp->dynamics_num = 0;
+    for (ssize_t i = 0; i < dynamics->dynamicsNum; i++) {
+        BoneDynamicsDesc* source = &dynamics->ftDynamicBones->array[i];
+        s32 bone_id = source->bone_id;
+        HSD_JObj* joint = fp->parts[bone_id].joint;
+#ifdef MSL_CORE_NATIVE
+        // ftParts_800753D4 marks the visual copy-hat accessory cold.
+        if (joint->flags & JOBJ_MSL_GAMEPLAY_COLD) {
+            continue;
         }
+#endif
+        BoneDynamicsDesc* target = &fp->dynamic_bone_sets[fp->dynamics_num++];
+        msl_fighter_set_part_flag_b0(fp, bone_id, true);
+        lb_8000FD48(joint, &target->dyn_desc, source->dyn_desc.count);
+        target->bone_id = FtPart_TopN;
+        lb_80011710(&source->dyn_desc, &target->dyn_desc);
     }
 }
 
