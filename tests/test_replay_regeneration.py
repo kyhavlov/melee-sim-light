@@ -623,3 +623,30 @@ def test_uninitialized_lcancel_only_on_transform_frame(tmp_path):
     new_sizes, new_count = _sizes(output)
     post = _post_rows(output, new_sizes, new_count)[5491, 0, 0]
     assert post[0x33] == 80
+
+
+def _stamp_fixture(version, post_size=92):
+    payloads = bytes([0x35, 7, 0x36, 0, 8, 0x38, 0, post_size])
+    events = payloads + bytes([0x36, *version, 0, 1, 2, 3, 4])
+    return b"{U\x03raw[$U#l" + struct.pack(">I", len(events)) + events + b"U\x08metadata{}}"
+
+
+@pytest.mark.parametrize("version", [(3, 18, 0), (3, 19, 0), (3, 19, 1)])
+def test_stamp_version_labels_backfilled_318_and_319(version):
+    raw = _stamp_fixture(version)
+    stamped, source = regenerate_replays._stamp_stored_state_version(raw)
+    assert source == version
+    start = 17 + 3 * 2
+    assert stamped[start + 1:start + 4] == bytes((3, 20, 0))
+    assert stamped[:start + 1] == raw[:start + 1] and stamped[start + 4:] == raw[start + 4:]
+
+
+@pytest.mark.parametrize("version", [(3, 9, 0), (3, 17, 0), (3, 20, 0)])
+def test_stamp_version_keeps_other_versions(version):
+    raw = _stamp_fixture(version)
+    assert regenerate_replays._stamp_stored_state_version(raw) == (raw, None)
+
+
+def test_stamp_version_requires_the_stored_state_layout():
+    with pytest.raises(ValueError, match="stored-state Post-Frame layout"):
+        regenerate_replays._stamp_stored_state_version(_stamp_fixture((3, 19, 0), post_size=84))

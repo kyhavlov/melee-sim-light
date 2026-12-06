@@ -56,6 +56,13 @@ SLIPPI_DAMAGE_FLY_ROLL = "91"
 SLIPPI_SAMUS_AIR_CATCH_HIT = 358
 DEFAULT_COMPRESSION_LEVEL = 5
 WORKERS_PER_PROCESS = 8
+# Slippi 3.20.0 adds the stored fighter state to Post-Frame. Readers such as
+# peppi select Post-Frame columns by the recorded version, so a backfilled
+# replay is visible to them only when it says 3.20.0. 3.19 added no event
+# fields, so a 3.18 or 3.19 replay with the backfilled Post-Frame has the
+# 3.20.0 layout except Game Start's ranked fields, which readers skip by size.
+STORED_STATE_VERSION = (3, 20, 0)
+STAMPABLE_VERSION = (3, 18, 0)
 
 
 def _legacy_netplay_layout(raw: bytes, sizes: list[int], start: int) -> bool:
@@ -275,6 +282,18 @@ def _last_stock_winner(game, frame: int) -> str | None:
     if None in stocks.values() or list(stocks.values()).count(0) != 1:
         return None
     return next(port for port, count in stocks.items() if count > 0)
+
+
+def _stamp_stored_state_version(raw: bytes) -> tuple[bytes, tuple[int, int, int] | None]:
+    """Label a backfilled 3.18 or 3.19 replay 3.20.0. Return the source version when relabeled."""
+    sizes, count = _sizes(raw)
+    start = 17 + 3 * count
+    if raw[start] != 0x36 or sizes[POST_FRAME] != STORED_END - 1:
+        raise ValueError("expected a Game Start and the stored-state Post-Frame layout")
+    version = tuple(raw[start + 1:start + 4])
+    if not STAMPABLE_VERSION <= version < STORED_STATE_VERSION:
+        return raw, None
+    return raw[:start + 1] + bytes(STORED_STATE_VERSION) + raw[start + 4:], version
 
 
 def _regenerate_member(archive, member, native, pool, timeout, relaxed_floats,
@@ -807,7 +826,8 @@ def _selected_members(archive, start, stop):
 
 
 def _process_members(archive, start, stop, workers, cores, settings):
-    binary, data_dir, timeout, relaxed_floats, include_finalized_prefixes, compression_level = settings
+    (binary, data_dir, timeout, relaxed_floats, include_finalized_prefixes, compression_level,
+     stamp_version) = settings
     native = validation.load_native()
     members = _selected_members(archive, start, stop)
     with validation._NativeRunnerPool(workers, cores, binary=binary, data_dir=data_dir) as pool, \
@@ -820,6 +840,11 @@ def _process_members(archive, start, stop, workers, cores, settings):
             if replay is None:
                 return None, b"", report
             name, raw = replay
+            if stamp_version:
+                raw, source = _stamp_stored_state_version(raw)
+                if source is not None:
+                    report.setdefault("source_version", list(source))
+                    report["version"] = list(STORED_STATE_VERSION)
             info, compressed = deflate_member(name, raw, compression_level)
             return info, compressed, report
 
@@ -905,7 +930,7 @@ def regenerate_zip(
     source: Path, destination: Path, *, workers: int, cores: tuple[int, ...],
     start: int = 0, limit: int | None = None, timeout: float = 60, relaxed_floats: bool = True,
     include_finalized_prefixes: bool = True, compression_level: int = DEFAULT_COMPRESSION_LEVEL,
-    binary: Path | None = None,
+    binary: Path | None = None, stamp_version: bool = False,
 ) -> dict:
     if source.resolve() == destination.resolve() or destination.exists():
         raise FileExistsError(destination)
@@ -920,7 +945,8 @@ def regenerate_zip(
         if not count:
             raise ValueError("no replay members in the selected archive range")
         workers = min(workers, count)
-        settings = binary, data_dir, timeout, relaxed_floats, include_finalized_prefixes, compression_level
+        settings = (binary, data_dir, timeout, relaxed_floats, include_finalized_prefixes, compression_level,
+                    stamp_version)
         results = (_process_members(archive, start, start + count, workers, cores[:workers], settings)
                    if workers <= WORKERS_PER_PROCESS else
                    _parallel_members(source, identity, start, count, workers, cores, settings))
@@ -979,6 +1005,8 @@ def main() -> int:
                         help="require exact matches for all compared fields")
     parser.add_argument("--complete-only", action="store_true",
                         help="skip incomplete recordings")
+    parser.add_argument("--stamp-version", action="store_true",
+                        help="label backfilled 3.18 and 3.19 replays 3.20.0 so readers see the stored state")
     parser.add_argument("--no-build", action="store_true", help="reuse the native runner and validator")
     args = parser.parse_args()
     available_cpus = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
@@ -1006,7 +1034,8 @@ def main() -> int:
                              start=args.start, limit=args.limit, timeout=args.timeout,
                              relaxed_floats=not args.strict_exactness,
                              include_finalized_prefixes=not args.complete_only,
-                             compression_level=args.compression_level, binary=binary)
+                             compression_level=args.compression_level, binary=binary,
+                             stamp_version=args.stamp_version)
     print(json.dumps(summary))
     return int(summary["outcomes"].get("error", 0) != 0)
 
