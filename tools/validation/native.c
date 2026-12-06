@@ -639,7 +639,7 @@ static int msl_set_slippi_patches(ReplayView* replay, int patches) {
                         MSL_PATCH_UCF_074 | MSL_PATCH_UCF_SQUAT_REVERSE |
                         MSL_PATCH_UCF_LEGACY_EXTENDED_DROP | MSL_PATCH_CROUCH_DASH_WINDOW |
                         MSL_PATCH_UCF_SQUAT_REVERSE_TWO_FRAMES | MSL_PATCH_LEGACY_FD_TEAM_SPAWNS |
-                        MSL_PATCH_OFFSCREEN_PLAYER_POS;
+                        MSL_PATCH_OFFSCREEN_PLAYER_POS | MSL_PATCH_FREEZE_GLITCH_FIX;
   if (patches & ~supported) {
     PyErr_SetString(PyExc_ValueError, "unsupported slippi_patches bits");
     return -1;
@@ -1284,9 +1284,8 @@ static int build_match_config(const ReplayView* replay, const FrameRows* rows,
       (replay->jit_arithmetic ? MSL_ARITHMETIC_SPLIT_FMA : 0);
   config->brawl_offscreen_damage = replay->brawl_offscreen_damage;
   config->freeze_dead_up_fall_physics = replay->freeze_dead_up_fall_physics;
-  config->replay_flags =
-      ((uint16_t)replay->slippi_patches & ~MSL_PATCH_UCF_08_SPOTDODGE) |
-      (replay->is_teams ? MSL_PATCH_ALLOW_WOBBLING : 0);
+  config->replay_flags = (uint16_t)replay->slippi_patches |
+                         (replay->is_teams ? MSL_PATCH_ALLOW_WOBBLING : 0);
   config->whispy_dead_fighter_fix = replay->whispy_dead_fighter_fix;
   config->ucf_cardinals_1_0_enabled = (uint8_t)ucf_cardinals_1_0_enabled;
   config->ucf_shield_sdi_enabled = (uint8_t)ucf_shield_sdi_enabled;

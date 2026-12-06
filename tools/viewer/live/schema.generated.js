@@ -9,6 +9,7 @@ export const VIEWER_HITBOX_SIZE = 24;
 export const ITEM_SIZE = 48;
 export const UCF_SHIELD_DROP_084 = 1;
 export const STADIUM_TRANSFORMATIONS = 4;
+export const FREEZE_GLITCH_FIX = 256;
 
 export const matchConfigOffsets = Object.freeze({
   stageId: 0,
@@ -31,6 +32,7 @@ export const matchConfigOffsets = Object.freeze({
   ucfShieldDropProfile: 32,
   stageFlags: 33,
   whispyDeadFighterFix: 34,
+  replayFlags: 35,
   players: 37,
 });
 export const matchConfigPlayerOffsets = Object.freeze({

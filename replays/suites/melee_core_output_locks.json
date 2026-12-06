@@ -1637,6 +1637,15 @@
       }
     },
     {
+      "replay": "replays/validation/icies/squall-hammer-pummel.slpz",
+      "expected": {
+        "native": {
+          "frames": 1651,
+          "actual_output_fingerprint": "567ac972f68117a7"
+        }
+      }
+    },
+    {
       "replay": "replays/validation/icies/ys-fox-2025-06_Game_20250606T191516.slpz",
       "expected": {
         "native": {

@@ -21,6 +21,7 @@ int main(void)
     VALUE("ITEM_SIZE", sizeof(MslCoreItem));
     VALUE("UCF_SHIELD_DROP_084", MSL_UCF_SHIELD_DROP_084);
     VALUE("STADIUM_TRANSFORMATIONS", MSL_STAGE_STADIUM_TRANSFORMATIONS);
+    VALUE("FREEZE_GLITCH_FIX", MSL_PATCH_FREEZE_GLITCH_FIX);
     puts("");
 
     puts("export const matchConfigOffsets = Object.freeze({");
@@ -47,6 +48,7 @@ int main(void)
     FIELD(MslCoreMatchConfig, ucf_shield_drop_profile, "ucfShieldDropProfile");
     FIELD(MslCoreMatchConfig, stage_flags, "stageFlags");
     FIELD(MslCoreMatchConfig, whispy_dead_fighter_fix, "whispyDeadFighterFix");
+    FIELD(MslCoreMatchConfig, replay_flags, "replayFlags");
     FIELD(MslCoreMatchConfig, players, "players");
     puts("});");
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from peppi_py import _read_slippi
 
+from tools.validation.admission import PATCH_FREEZE_GLITCH_FIX, PATCH_UCF_08_SPOTDODGE
 from tools.validation.prepare_replay_benchmark import (
     DEFAULT_CHARACTERS,
     DEFAULT_STAGES,
@@ -54,6 +55,22 @@ def test_native_preprocessor_writes_packed_benchmark_case(tmp_path: Path) -> Non
     assert stored_frames == frame_count
     assert output.stat().st_size == header_size + input_size * frame_count
     assert _cached_frame_count(output) == frame_count
+
+
+def test_freeze_glitch_fix_is_independent_of_legacy_spotdodge(tmp_path: Path) -> None:
+    if not NATIVE.is_file() or not STARTER_REPLAY.is_file():
+        pytest.skip("melee core benchmark preprocessing artifacts are unavailable")
+    with replay_path_for_peppi(STARTER_REPLAY) as path:
+        game = _read_slippi(str(path), False)
+    output = tmp_path / "patches.mslrpb"
+    for spotdodge in (0, PATCH_UCF_08_SPOTDODGE):
+        for freeze_fix in (0, PATCH_FREEZE_GLITCH_FIX):
+            load_native().write_benchmark_case(game.frames, game.start, game.metadata,
+                                               str(output), slippi_patches=spotdodge | freeze_fix)
+            config = output.read_bytes()[24:]
+            assert config[32] == (2 if spotdodge else 1)  # ucf_shield_drop_profile
+            flags = struct.unpack_from("<H", config, 35)[0]
+            assert flags & PATCH_FREEZE_GLITCH_FIX == freeze_fix
 
 
 @pytest.mark.parametrize("major,platform,patched", [

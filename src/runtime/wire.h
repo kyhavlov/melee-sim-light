@@ -186,8 +186,7 @@ enum {
     MSL_PATCH_RESET_INTERRUPT = 1 << 5,
     MSL_PATCH_L_CANCEL_FLASH = 1 << 6,
     MSL_PATCH_STADIUM_MONITOR = 1 << 7,
-    // Replay admission translates this patch into a shield-drop profile.
-    MSL_PATCH_UCF_08_SPOTDODGE = 1 << 8,
+    MSL_PATCH_FREEZE_GLITCH_FIX = 1 << 8,
     MSL_PATCH_LEGACY_CAPTURE_START = 1 << 9,
     MSL_PATCH_STADIUM_PRELOAD = 1 << 10,
     MSL_PATCH_UCF_074 = 1 << 11,
@@ -195,9 +194,10 @@ enum {
     MSL_PATCH_UCF_LEGACY_EXTENDED_DROP = 1 << 13,
     MSL_PATCH_CROUCH_DASH_WINDOW = 1 << 14,
     MSL_PATCH_UCF_SQUAT_REVERSE_TWO_FRAMES = 1 << 15,
-    // Replay admission translates this patch into a stage capability.
+    // Admission translates these into other config fields before packing replay_flags.
     MSL_PATCH_LEGACY_FD_TEAM_SPAWNS = 1 << 16,
     MSL_PATCH_OFFSCREEN_PLAYER_POS = 1 << 17,
+    MSL_PATCH_UCF_08_SPOTDODGE = 1 << 18,
 };
 
 enum {

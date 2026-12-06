@@ -211,6 +211,15 @@ def test_fast_fall_effect_uses_the_recorded_patch():
         admission.slippi_patches({address: patch[:16] + b"\0" + patch[17:]})
 
 
+def test_freeze_glitch_fix_uses_the_recorded_nop():
+    address = 0x041239A8
+    flag = admission.PATCH_FREEZE_GLITCH_FIX
+    assert not admission.slippi_patches({}) & flag
+    assert admission.slippi_patches({address: bytes.fromhex("041239a860000000")}) & flag
+    # The retail store is not the fix.
+    assert not admission.slippi_patches({address: bytes.fromhex("041239a8901f1a5c")}) & flag
+
+
 def test_stadium_monitor_requires_all_three_patch_instructions():
     codes = {
         0x041D2AC0: bytes.fromhex("041d2ac038a00000"),

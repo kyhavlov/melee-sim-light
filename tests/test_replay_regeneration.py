@@ -662,6 +662,30 @@ def test_movement_tolerance_only_accepts_small_movement_differences(tmp_path, fa
     )
 
 
+def test_regenerate_nana_pummel(tmp_path):
+    if not NATIVE.is_file() or not NATIVE_BINARY.is_file():
+        pytest.skip("native replay validation artifacts are unavailable")
+    recording = ROOT / "replays/validation/icies/diamond-platinum-18badac6e4889a72951b88e2.slpz"
+    raw = decompress_slpz(recording.read_bytes())
+    # Restore only the retail store that severs Nana's link to Mewtwo.
+    patch = bytes.fromhex("041239a860000000")
+    assert raw.count(patch) == 1
+    source = tmp_path / "source.zip"
+    destination = tmp_path / "regenerated.zip"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("original.slp", raw)
+        archive.writestr("retail.slp", raw.replace(patch, bytes.fromhex("041239a8901f1a5c")))
+    result = regenerate_zip(source, destination, workers=2, cores=(), relaxed_floats=False)
+    assert result["outcomes"] == {"regenerated": 1, "diverged": 1}
+    with ZipFile(destination) as archive:
+        reports = {row["member"]: row
+                   for row in map(json.loads, archive.read("regeneration.jsonl").splitlines())}
+        assert reports["original.slp"]["frames"] == 16654
+        assert reports["original.slp"]["winner"] == "P1"
+        assert reports["retail.slp"]["first_mismatch_frame"] == 2315
+        assert reports["retail.slp"]["details"][0]["field"] == "action_frame[1]"
+
+
 def test_split_fma_regeneration_requires_an_exact_replay(tmp_path):
     if not NATIVE.is_file() or not NATIVE_BINARY.is_file():
         pytest.skip("native replay validation artifacts are unavailable")

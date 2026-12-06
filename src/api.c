@@ -110,6 +110,7 @@ static int translate_config(const MslMatchConfig* source, MslCoreMatchConfig* ta
   target->brawl_offscreen_damage = MSL_OFFSCREEN_FIGHTER_POS;
   target->freeze_dead_up_fall_physics = 1;
   target->whispy_dead_fighter_fix = 1;
+  target->replay_flags = MSL_PATCH_FREEZE_GLITCH_FIX;
   target->ucf_cardinals_1_0_enabled = source->ucf_cardinals;
   target->ucf_shield_sdi_enabled = 1;
   target->ucf_sdi_enabled = 1;
@@ -119,7 +120,7 @@ static int translate_config(const MslMatchConfig* source, MslCoreMatchConfig* ta
                                  ? source->num_players == 4
                                  : source->allow_wobbling == MSL_WOBBLING_ALLOW;
   if (allow_wobbling) {
-    target->replay_flags = MSL_PATCH_ALLOW_WOBBLING;
+    target->replay_flags |= MSL_PATCH_ALLOW_WOBBLING;
   }
 
   for (player = 0; player < source->num_players; ++player) {
