@@ -42,7 +42,7 @@ void msl_core_decode_match_config(MslCoreMatchConfig* config,
         wire[offsetof(MslCoreMatchConfig, whispy_dead_fighter_fix)];
     config->stage_flags =
         wire[offsetof(MslCoreMatchConfig, stage_flags)];
-    config->replay_flags = msl_core_get_le16(
+    config->replay_flags = msl_core_get_le32(
         wire + offsetof(MslCoreMatchConfig, replay_flags));
     memcpy(config->players, wire + offsetof(MslCoreMatchConfig, players),
            sizeof(config->players));
