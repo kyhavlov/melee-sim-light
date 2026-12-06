@@ -1,0 +1,11 @@
+{
+  "replay": "replays/validation/icies/squall-hammer-pummel.slpz",
+  "sha256_slp": "9415b89a7a7d57ad5961ee3a67ee572ec3791ca4bff7a431695ba475eb621490",
+  "recorder": "Slippi_Netplay_Mainline_NoGui-x86_64.AppImage",
+  "recorder_sha256": "7db0b47e2e458a5c0a44390183b95c65fdc7497bda7a040e4d1195e6dbaa803b",
+  "arithmetic": "Mainline Dolphin defaults, no overrides",
+  "online_delay": 0,
+  "state_injection": false,
+  "controls": "Two human ports via libmelee. Same inputs through frame 100 as tests/test_melee_sim_api.py::test_squall_hammer_during_nana_pummel_releases_hitlag. From frame 151 Mewtwo runs and jumps off the right edge until out of stocks.",
+  "interaction": "Mewtwo pummels Nana on frame 94. Popo starts aerial Squall Hammer on frame 97. Mewtwo resumes his pummel on frame 100 as Nana exits hitlag."
+}

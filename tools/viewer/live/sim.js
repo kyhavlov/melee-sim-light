@@ -2,6 +2,7 @@ import createMslCoreModule from "./public/melee-core.js";
 import {
   CHAR_FALCO,
   CHAR_FOX,
+  FREEZE_GLITCH_FIX,
   INPUT_PLAYER_SIZE,
   INPUT_SIZE,
   MATCH_CONFIG_PLAYER_SIZE,
@@ -149,6 +150,7 @@ export class MslWasmSim {
     this.io.setUint8(base + matchConfigOffsets.brawlOffscreenDamage, 1);
     this.io.setUint8(base + matchConfigOffsets.freezeDeadUpFallPhysics, 1);
     this.io.setUint8(base + matchConfigOffsets.whispyDeadFighterFix, 1);
+    this.io.setUint16(base + matchConfigOffsets.replayFlags, FREEZE_GLITCH_FIX, true);
     this.io.setUint8(base + matchConfigOffsets.ucfCardinals10Enabled, 1);
     this.io.setUint8(base + matchConfigOffsets.ucfShieldSdiEnabled, 1);
     this.io.setUint8(base + matchConfigOffsets.ucfSdiEnabled, 1);

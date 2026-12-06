@@ -75,7 +75,7 @@ Ban captures with any of these properties, even when they currently compare exac
 Admission is independent of comparison results. New captures need recording
 provenance, these property checks and a complete strict run. Do not shorten a
 failing recording, omit inconvenient rows or add tolerated mismatch snapshots.
-The aggregate contains 526 exact recordings across 148 manifest-listed
+The aggregate contains 533 recordings across 151 manifest-listed
 fighter/stage pairs. This is pair coverage, not a claim
 of exhaustive move/branch coverage or every fighter on every stage.
 
@@ -96,6 +96,8 @@ The low-level C replay API also remains available for source investigations.
   Judge/Chef/bucket captures, Dolphin build/settings and hashes.
 - [CPU inputs](validation/cpu_provenance.json): synced/separated Ice Climbers
   captures and the diagnostic Peach recording.
+- [Ice Climbers](validation/icies_provenance.json) covers Squall Hammer during
+  Mewtwo's pummel on Nana.
 - [Arithmetic profiles](validation/arithmetic_provenance.json): July Mewtwo and
   Game & Watch captures, first-writer operands, profile comparisons and limits.
 - [Roy](validation/roy_provenance.json): corpus sources, controller-driven CPU

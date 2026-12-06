@@ -24,7 +24,7 @@ from tools.validation.slpz import replay_path_for_peppi
 
 FORMAT_VERSION = 10
 # Export semantics can change without changing the tape layout.
-CACHE_VERSION = 10
+CACHE_VERSION = 11
 DEFAULT_SUITE = ROOT / "replays/suites/melee_core_aggregate.json"
 DEFAULT_OUTPUT = ROOT / "build/melee_core/benchmark/cases.tsv"
 

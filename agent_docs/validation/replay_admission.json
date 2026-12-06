@@ -206,6 +206,19 @@
       ]
     },
     {
+      "replay": "replays/validation/icies/diamond-platinum-18badac6e4889a72951b88e2.slpz",
+      "sha256_slp": "461c7f4aa667cf21a3c8de5ade4d360667a17b55e2f0f198c1dc95058e38a008",
+      "reasons": [
+        "incomplete-history",
+        "missing-recorded-inputs"
+      ],
+      "evidence": "Anonymized Slippi 3.16 netplay recording. The last stock is finalized, but Game End, raw C-stick axes and platform metadata are absent. Regeneration checks the original game. The aggregate covers the same interaction in squall-hammer-pummel.slpz.",
+      "sources": [
+        "ranked-anonymized-3-128787.zip/diamond-platinum-18badac6e4889a72951b88e2.slp.gz",
+        "tests/test_replay_regeneration.py::test_regenerate_nana_pummel"
+      ]
+    },
+    {
       "replay": "replays/validation/icies/master-diamond-bf25cf805e23959b754c2c71.slpz",
       "sha256_slp": "bf132d3abe79a7ee58781a520382fd1023af7459a9f5edcebacd6bf1a2174b87",
       "reasons": [

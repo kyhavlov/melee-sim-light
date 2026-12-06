@@ -56,6 +56,36 @@ def test_followers_pair_with_their_leaders_in_teams(monkeypatch, viewpoint: int)
                 assert not follower.tobytes().strip(b"\0")
 
 
+@pytest.mark.parametrize("allow_wobbling", [None, True])
+def test_squall_hammer_during_nana_pummel_releases_hitlag(monkeypatch, allow_wobbling) -> None:
+    monkeypatch.setenv("MSL_DATA_DIR", str(ROOT / "data"))
+    with msl.EnvBatch(batch_size=1, length=224) as env:
+        env.configure_matches([msl.MatchConfig(
+            players=(msl.PlayerConfig(msl.Character.ICE_CLIMBERS),
+                     msl.PlayerConfig(msl.Character.MEWTWO)),
+            seed=1, allow_wobbling=allow_wobbling)])
+        env.reset_all()
+        # Popo jumps over Mewtwo, who grabs the trailing Nana and pummels.
+        pads = env.controller_action_view["players"][:, 0]
+        pads["main_stick_x"][125:198, 0] = 1.0
+        pads["buttons"]["X"][192:200, 0] = True
+        pads["buttons"]["Z"][195, 1] = True
+        pads["buttons"]["A"][206, 1] = True
+        # Popo starts aerial side-B while Nana is still in hitlag.
+        pads["main_stick_x"][220, 0] = 0.0
+        pads["buttons"]["B"][220, 0] = True
+        for _ in range(223):
+            env.step()
+        row = env.current_frame[0]
+        assert tuple(row["slots"]["action_id"][:2]) == (345, 217)
+        assert row["followers"][0]["hitlag"] == 1
+        assert row["slots"][1]["action_frame"] == 11
+        env.step()
+        row = env.current_frame[0]
+        assert row["followers"][0]["hitlag"] == 0
+        assert row["slots"][1]["action_frame"] == 12
+
+
 def _nothing_stored(stored) -> bool:
     return not stored.tobytes().strip(b"\0")
 

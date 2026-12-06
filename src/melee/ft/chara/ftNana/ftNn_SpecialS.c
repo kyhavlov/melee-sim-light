@@ -22,6 +22,10 @@
 
 #include <dolphin/mtx.h>
 #include <MSL/math.h>
+#ifdef MSL_CORE_HOSTED
+#include "runtime/match.h"
+#include "runtime/wire.h"
+#endif
 
 /* 123B3C */ static void ftNn_Init_80123B3C(Fighter_GObj* nana_gobj);
 /* 123BF0 */ static void ftNn_Init_80123BF0(Fighter_GObj* gobj);
@@ -66,6 +70,13 @@ bool ftNn_Init_80123954(Fighter_GObj* nana_gobj, GroundOrAir pp_ga)
         case 11:
         case 12:
         case 13:
+#ifdef MSL_CORE_HOSTED
+            // FreezeGlitchFix.asm skips the store at 0x801239A8. Nana needs
+            // this link to end her grabber's hitlag in Fighter_8006D10C.
+            if (msl_slippi_patch(MSL_PATCH_FREEZE_GLITCH_FIX)) {
+                return true;
+            }
+#endif
             nana_fp->x1A5C = NULL;
             ret = true;
             break;
