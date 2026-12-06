@@ -230,6 +230,7 @@ PATCH_CROUCH_DASH_WINDOW = 1 << 14
 PATCH_UCF_SQUAT_REVERSE_TWO_FRAMES = 1 << 15
 PATCH_LEGACY_FD_TEAM_SPAWNS = 1 << 16
 PATCH_OFFSCREEN_PLAYER_POS = 1 << 17
+PATCH_FREEZE_GLITCH_FIX = 1 << 18
 
 # External/NeutralSpawn/NeutralSpawn.asm before caf7fa3. The FD entry
 # includes singles and teams, followed by the Battlefield stage ID.
@@ -344,6 +345,10 @@ def slippi_patches(codes: dict[int, bytes], *, stage_id: int | None = None,
         patches |= PATCH_UCF_08_SPOTDODGE
     if codes.get(0x0421AAE4, b"")[4:8] == bytes.fromhex("60000000"):
         patches |= PATCH_FD_BACKGROUND_FROZEN
+    # External/FreezeGlitchFix/FreezeGlitchFix.asm, in the netplay and console
+    # lists: a nop over Nana's unlink in ftNn_Init_80123954.
+    if codes.get(0x041239A8, b"")[4:8] == bytes.fromhex("60000000"):
+        patches |= PATCH_FREEZE_GLITCH_FIX
     crouch_dash = codes.get(0xC20CA0D0, b"")
     if (crouch_dash[8:-4] == bytes.fromhex("8006004080e500102c0700284082000838000003") and
             int.from_bytes(crouch_dash[-4:], "big") & 0xFC000003 == 0x48000000):

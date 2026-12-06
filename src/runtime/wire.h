@@ -152,7 +152,7 @@ typedef struct MslCoreMatchConfig {
     // Online/Core/WhispyBlowDirFix excludes death animations from the vote.
     uint8_t whispy_dead_fighter_fix;
     // Capabilities from the replay code list and initial frame.
-    uint16_t replay_flags;
+    uint32_t replay_flags;
     MslCoreMatchPlayerConfig players[MSL_CORE_MAX_PLAYERS];
     uint8_t ucf_074_disabled_ports; // One bit per physical controller port.
     uint8_t recorded_spawn_mask; // One bit per configured player.
@@ -198,6 +198,9 @@ enum {
     // Replay admission translates this patch into a stage capability.
     MSL_PATCH_LEGACY_FD_TEAM_SPAWNS = 1 << 16,
     MSL_PATCH_OFFSCREEN_PLAYER_POS = 1 << 17,
+    // External/FreezeGlitchFix/FreezeGlitchFix.asm: a nop over the store at
+    // 0x801239A8 that unlinks a Nana who cannot join Squall Hammer.
+    MSL_PATCH_FREEZE_GLITCH_FIX = 1 << 18,
 };
 
 enum {
@@ -440,9 +443,9 @@ _Static_assert(sizeof(MslCoreInputPlayer) == 13, "MslCoreInputPlayer wire size")
 _Static_assert(sizeof(MslCoreInput) == 52, "MslCoreInput wire size");
 _Static_assert(sizeof(MslCoreStageEvents) == 200, "stage events wire size");
 _Static_assert(sizeof(MslCoreStreamFrame) == 256, "stream frame wire size");
-_Static_assert(sizeof(MslCoreMatchConfig) == 103,
+_Static_assert(sizeof(MslCoreMatchConfig) == 105,
                "MslCoreMatchConfig wire size");
-_Static_assert(sizeof(MslCoreStreamJobHeader) == 163,
+_Static_assert(sizeof(MslCoreStreamJobHeader) == 165,
                "stream job header wire size");
 _Static_assert(sizeof(MslCoreItem) == 48, "MslCoreItem wire size");
 _Static_assert(sizeof(MslCoreStoredFrame) == 64, "stored fighter frame wire size");
