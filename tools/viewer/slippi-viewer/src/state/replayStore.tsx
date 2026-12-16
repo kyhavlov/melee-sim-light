@@ -385,12 +385,16 @@ function getDamageFlyRollRotation(
   replayState: ReplayStore,
   playerState: PlayerState
 ): number {
-  const previousState = (
-    getPlayerOnFrame(
-      playerState.playerIndex,
-      playerState.frameNumber - 1
-    ) as PlayerUpdateWithNana
-  )[playerState.isNana ? "nanaState" : "state"];
+  const previousPlayer = getPlayerOnFrame(
+    playerState.playerIndex,
+    playerState.frameNumber - 1
+  ) as PlayerUpdateWithNana | undefined;
+  const previousState = previousPlayer?.[
+    playerState.isNana ? "nanaState" : "state"
+  ];
+  if (!previousState) {
+    return 0;
+  }
   const deltaX = playerState.xPosition - previousState.xPosition;
   const deltaY = playerState.yPosition - previousState.yPosition;
   return (Math.atan2(deltaY, deltaX) * 180) / Math.PI - 90;

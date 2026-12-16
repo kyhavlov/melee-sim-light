@@ -3,7 +3,6 @@ import { itemNamesById } from "~/common/ids";
 import {
   HitboxUpdate,
   ItemUpdate,
-  PlayerUpdate,
   NonReactiveState,
 } from "~/common/types";
 import { access } from "~/state/accessor";
@@ -221,18 +220,14 @@ function LuigiFireball(props: { item: ItemUpdate }) {
 
 function YoshiEgg(props: { item: ItemUpdate }) {
   // states: 0 = held, 1 = thrown, 2 = exploded
-  const ownerState = createMemo(() => getOwner(props.item).state);
+  const position = createMemo(() =>
+    heldItemPosition(props.item, props.item.state === 0)
+  );
   return (
     <>
       <circle
-        cx={
-          props.item.state === 0 ? ownerState().xPosition : props.item.xPosition
-        }
-        cy={
-          props.item.state === 0
-            ? ownerState().yPosition + 8
-            : props.item.yPosition
-        }
+        cx={position().x}
+        cy={position().y}
         r={props.item.state === 2 ? 2500 / 256 : 1000 / 256}
         fill="darkgray"
         opacity={props.item.state === 1 ? 1 : 0.5}
@@ -247,15 +242,15 @@ function Turnip(props: { item: ItemUpdate }) {
   // itPeachTurnip_Logic56_PickedUp re-enters hold as state 4, whose anim/phys
   // are no-ops, so the item's own position stays frozen at the catch point.
   // face: props.item.peachTurnipFace
-  const ownerState = createMemo(() => getOwner(props.item).state);
   const held = createMemo(
     () => props.item.state === 0 || props.item.state === 4
   );
+  const position = createMemo(() => heldItemPosition(props.item, held()));
   return (
     <>
       <circle
-        cx={held() ? ownerState().xPosition : props.item.xPosition}
-        cy={held() ? ownerState().yPosition + 8 : props.item.yPosition}
+        cx={position().x}
+        cy={position().y}
         r={600 / 256}
         fill="darkgray"
         opacity={held() ? 0.5 : 1}
@@ -469,13 +464,13 @@ function LinkBomb(props: { item: ItemUpdate }) {
   // 3 = dropped/falling, 4 = resting on the ground, 5 = exploding,
   // 6 = knocked airborne. Held bombs keep a stale item position, so draw
   // them at the owner like held turnips.
-  const ownerState = createMemo(() => getOwner(props.item).state);
   const held = createMemo(() => props.item.state === 0);
+  const position = createMemo(() => heldItemPosition(props.item, held()));
   return (
     <>
       <circle
-        cx={held() ? ownerState().xPosition : props.item.xPosition}
-        cy={held() ? ownerState().yPosition + 8 : props.item.yPosition}
+        cx={position().x}
+        cy={position().y}
         r={(props.item.state === 5 ? 2500 : 500) / 256}
         fill="darkgray"
         opacity={held() ? 0.5 : 1}
@@ -487,32 +482,29 @@ function LinkBomb(props: { item: ItemUpdate }) {
 function LinkBoomerang(props: { item: ItemUpdate }) {
   // states: 0 = in hand during the throw windup, 1 = outbound, 2 = returning,
   // 3 = spinning down after stalling
-  const ownerState = createMemo(() => getOwner(props.item).state);
   const held = createMemo(() => props.item.state === 0);
-  const x = createMemo(() =>
-    held() ? ownerState().xPosition : props.item.xPosition
-  );
-  const y = createMemo(() =>
-    held() ? ownerState().yPosition + 8 : props.item.yPosition
-  );
+  const position = createMemo(() => heldItemPosition(props.item, held()));
   const spin = createMemo(() => (props.item.frameNumber * 40) % 360);
   const armLength = 900 / 256;
   return (
-    <g transform={`rotate(${spin()} ${x()} ${y()})`} opacity={held() ? 0.5 : 1}>
+    <g
+      transform={`rotate(${spin()} ${position().x} ${position().y})`}
+      opacity={held() ? 0.5 : 1}
+    >
       <line
-        x1={x() - armLength}
-        y1={y()}
-        x2={x() + armLength}
-        y2={y()}
+        x1={position().x - armLength}
+        y1={position().y}
+        x2={position().x + armLength}
+        y2={position().y}
         stroke="darkgray"
         stroke-width={0.8}
         stroke-linecap="round"
       />
       <line
-        x1={x()}
-        y1={y() - armLength}
-        x2={x()}
-        y2={y() + armLength}
+        x1={position().x}
+        y1={position().y - armLength}
+        x2={position().x}
+        y2={position().y + armLength}
         stroke="darkgray"
         stroke-width={0.8}
         stroke-linecap="round"
@@ -524,7 +516,6 @@ function LinkBoomerang(props: { item: ItemUpdate }) {
 function LinkArrow(props: { item: ItemUpdate }) {
   // states: 0 = nocked while the bow charges, 1 = flying, 2 = stopped by a
   // shield, 3/4 = stuck in the ground
-  const ownerState = createMemo(() => getOwner(props.item).state);
   const nocked = createMemo(() => props.item.state === 0);
   const direction = createMemo(() => {
     if (
@@ -535,22 +526,17 @@ function LinkArrow(props: { item: ItemUpdate }) {
     }
     return props.item.facingDirection >= 0 ? 0 : Math.PI;
   });
-  const x = createMemo(() =>
-    nocked() ? ownerState().xPosition : props.item.xPosition
-  );
-  const y = createMemo(() =>
-    nocked() ? ownerState().yPosition + 8 : props.item.yPosition
-  );
+  const position = createMemo(() => heldItemPosition(props.item, nocked()));
   const halfLength = 1200 / 256;
   const color = createMemo(() =>
     itemNamesById[props.item.typeId] === "Fire Arrow" ? "orangered" : "darkgray"
   );
   return (
     <line
-      x1={x() - Math.cos(direction()) * halfLength}
-      y1={y() - Math.sin(direction()) * halfLength}
-      x2={x() + Math.cos(direction()) * halfLength}
-      y2={y() + Math.sin(direction()) * halfLength}
+      x1={position().x - Math.cos(direction()) * halfLength}
+      y1={position().y - Math.sin(direction()) * halfLength}
+      x2={position().x + Math.cos(direction()) * halfLength}
+      y2={position().y + Math.sin(direction()) * halfLength}
       stroke={color()}
       stroke-width={0.7}
       stroke-linecap="round"
@@ -559,6 +545,11 @@ function LinkArrow(props: { item: ItemUpdate }) {
   );
 }
 
-function getOwner(item: ItemUpdate): PlayerUpdate {
-  return access("frames")[item.frameNumber].players[item.owner];
+function heldItemPosition(item: ItemUpdate, held: boolean) {
+  const owner = held
+    ? access("frames")?.[item.frameNumber]?.players[item.owner]
+    : undefined;
+  return owner
+    ? { x: owner.state.xPosition, y: owner.state.yPosition + 8 }
+    : { x: item.xPosition, y: item.yPosition };
 }
