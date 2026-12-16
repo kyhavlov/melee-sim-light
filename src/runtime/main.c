@@ -42,16 +42,47 @@ static int write_compare(FILE* output, const MslCoreCompare* compare)
     return 0;
 }
 
-static int write_stream_frame(const MslCoreMatch* match, int with_stored)
+static int write_stream_frame(const MslCoreMatch* match, uint32_t flags,
+                              bool last)
 {
     if (write_compare(stdout, msl_core_match_output(match)) != 0) {
         return -1;
     }
-    if (with_stored) {
+    if (flags & MSL_CORE_STREAM_STORED) {
         MslCoreStoredFrame stored;
         msl_core_match_write_stored(match, &stored);
         if (fwrite(&stored, 1, sizeof(stored), stdout) != sizeof(stored)) {
             fprintf(stderr, "failed to write stored fighter state\n");
+            return -1;
+        }
+    }
+    if (flags & (MSL_CORE_STREAM_REPLAY | MSL_CORE_STREAM_PLACEMENTS)) {
+        MslCoreReplayState state = { 0 };
+        if (flags & MSL_CORE_STREAM_REPLAY) {
+            for (int i = 0; i < MSL_CORE_STAGE_GROUND_CAPACITY; ++i) {
+                const Ground* ground = &match->stage_ground[i];
+                if (!match->stage_ground_used[i]) {
+                    continue;
+                }
+                if (match->config.stage_id == MSL_STAGE_FOUNTAIN_OF_DREAMS &&
+                    ground->map_id == 4) {
+                    unsigned side = 1 - ground->gv.izumi3.xC8;
+                    if (side < 2 && (match->slippi.fod_platform_changed_mask & (1U << side))) {
+                        msl_core_put_lef32(&state.fod_height[side],
+                                          ground->gv.izumi3.xD0);
+                        state.fod_mask |= 1U << side;
+                    }
+                } else if (match->config.stage_id == MSL_STAGE_DREAM_LAND_N64 &&
+                           ground->map_id == 7) {
+                    state.whispy_direction = ground->gv.oldpupupu.xDC;
+                }
+            }
+        }
+        if ((flags & MSL_CORE_STREAM_PLACEMENTS) && last) {
+            msl_core_match_placements(state.placements);
+        }
+        if (fwrite(&state, 1, sizeof(state), stdout) != sizeof(state)) {
+            fprintf(stderr, "failed to write replay state\n");
             return -1;
         }
     }
@@ -71,7 +102,7 @@ static int init_match(MslCoreGameData* game_data, MslCoreMatch* match,
     return msl_core_match_init(match, game_data, &config, previous_input);
 }
 
-static int run_stream(const char* data_root, int with_stored)
+static int run_stream(const char* data_root, uint32_t flags)
 {
     char input_buffer[MSL_CORE_IO_BUFFER_BYTES];
     char output_buffer[MSL_CORE_IO_BUFFER_BYTES];
@@ -111,7 +142,7 @@ static int run_stream(const char* data_root, int with_stored)
             &stage_events, (const uint8_t*) &frame.stage_events);
         if (msl_core_match_step(&match, &frame.input, frame_seed,
                                 &stage_events) != 0 ||
-            write_stream_frame(&match, with_stored) != 0)
+            write_stream_frame(&match, flags, true) != 0)
         {
             return 1;
         }
@@ -167,7 +198,8 @@ static int run_server(const char* data_root)
         }
         frame_count = msl_core_get_le32(&header.frame_count);
         flags = msl_core_get_le32(&header.flags);
-        if (flags & ~MSL_CORE_STREAM_STORED) {
+        if (flags & ~(MSL_CORE_STREAM_STORED | MSL_CORE_STREAM_REPLAY |
+                      MSL_CORE_STREAM_PLACEMENTS)) {
             fprintf(stderr, "unknown Melee core server job flags\n");
             break;
         }
@@ -194,7 +226,7 @@ static int run_server(const char* data_root)
                                          (const uint8_t*) &frame.stage_events);
             if (msl_core_match_step(&match, &frame.input, frame_seed,
                                     &stage_events) != 0 ||
-                write_stream_frame(&match, flags & MSL_CORE_STREAM_STORED) != 0)
+                write_stream_frame(&match, flags, frame_index + 1 == frame_count) != 0)
             {
                 goto done;
             }
@@ -218,7 +250,7 @@ static void usage(const char* argv0)
 {
     fprintf(stderr,
             "usage: %s GAME_DATA CONFIG PREV_INPUT_OR_- INPUT_TAPE OUTPUT\n"
-            "       %s GAME_DATA {--stream|--stream-stored|--server}\n",
+            "       %s GAME_DATA {--stream|--stream-stored|--stream-replay|--server}\n",
             argv0, argv0);
 }
 
@@ -240,7 +272,11 @@ int main(int argc, char** argv)
         return run_stream(argv[1], 0);
     }
     if (argc == 3 && strcmp(argv[2], "--stream-stored") == 0) {
-        return run_stream(argv[1], 1);
+        return run_stream(argv[1], MSL_CORE_STREAM_STORED);
+    }
+    if (argc == 3 && strcmp(argv[2], "--stream-replay") == 0) {
+        return run_stream(argv[1], MSL_CORE_STREAM_STORED |
+                          MSL_CORE_STREAM_REPLAY | MSL_CORE_STREAM_PLACEMENTS);
     }
     if (argc == 3 && strcmp(argv[2], "--server") == 0) {
         return run_server(argv[1]);

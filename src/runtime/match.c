@@ -647,6 +647,64 @@ static int msl_match_standings_score(int slot)
     return (int) (survival / 60u) - 0xFFFFFF;
 }
 
+void msl_core_match_placements(u8 placements[4])
+{
+    int score[4];
+    int kos[4] = { 0 };
+    unsigned falls[4];
+    unsigned subscore[4];
+    unsigned active = 0;
+
+    // SendGameEnd reads the individual small-loser rank after gm_80166378,
+    // including for teams. The subscore orders ties by KOs, falls, then port.
+    // refs/melee/src/melee/gm/gm_1601.c::{fn_801656A8,fn_80165D60,gm_80166378}
+    for (int i = 0; i < 4; ++i) {
+        placements[i] = UINT8_MAX;
+        if (Player_GetPlayerSlotType(i) == Gm_PKind_NA) {
+            continue;
+        }
+        active |= 1U << i;
+        score[i] = msl_match_standings_score(i);
+        falls[i] = Player_GetFalls(i);
+        for (int j = 0; j < 4; ++j) {
+            if (Player_GetPlayerSlotType(j) == Gm_PKind_NA) {
+                continue;
+            }
+            int kills = Player_GetKOsByPlayerIndex(i, j);
+            if (j == i || (msl_is_teams && Player_GetTeam(i) == Player_GetTeam(j))) {
+                falls[i] += kills;
+            } else {
+                kos[i] += kills;
+            }
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        if ((active & (1U << i)) == 0) {
+            continue;
+        }
+        subscore[i] = 6 - i;
+        for (int j = 0; j < 4; ++j) {
+            if ((active & (1U << j)) != 0) {
+                subscore[i] += 0x100 * (kos[i] > kos[j]) +
+                               0x10 * (falls[i] < falls[j]);
+            }
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        if ((active & (1U << i)) == 0) {
+            continue;
+        }
+        placements[i] = 0;
+        for (int j = 0; j < 4; ++j) {
+            if ((active & (1U << j)) != 0 &&
+                (score[j] > score[i] ||
+                 (score[j] == score[i] && subscore[j] > subscore[i]))) {
+                ++placements[i];
+            }
+        }
+    }
+}
+
 int gm_8016C5C0(int slot)
 {
     int loser_rank = 0;

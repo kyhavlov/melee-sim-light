@@ -184,8 +184,7 @@ verifies them by checksum on later builds.
 
 ## Regenerate Slippi replays
 
-This project can also be used for regenerating older-versioned Slippi replays (pre-3.20.0)
-in order to backfill missing observations.
+Regenerate older Slippi replays as 3.20.0 to backfill missing observations.
 
 Example with a 13,424-replay doubles archive on a 96-core machine.
 

@@ -215,7 +215,11 @@ enum {
 // Native validation workers keep immutable GameData alive across jobs. The
 // frame count gives each job an explicit boundary without closing the stream;
 // config remains the same little-endian wire consumed by the one-shot runner.
-enum { MSL_CORE_STREAM_STORED = 1 };
+enum {
+    MSL_CORE_STREAM_STORED = 1,
+    MSL_CORE_STREAM_REPLAY = 2,
+    MSL_CORE_STREAM_PLACEMENTS = 4,
+};
 
 typedef struct MslCoreStreamJobHeader {
     uint32_t frame_count;
@@ -230,6 +234,14 @@ typedef struct MslCoreStoredFrame {
     MslObservationStored stored[MSL_CORE_MAX_PLAYERS];
     MslObservationStored follower_stored[MSL_CORE_MAX_PLAYERS];
 } MslCoreStoredFrame;
+
+typedef struct MslCoreReplayState {
+    float fod_height[2]; // Little endian.
+    uint8_t fod_mask;
+    uint8_t whispy_direction;
+    uint8_t placements[MSL_CORE_MAX_PLAYERS];
+    uint8_t reserved[2];
+} MslCoreReplayState;
 
 typedef struct MslCoreCompare {
     int32_t frame_id;
@@ -446,6 +458,7 @@ _Static_assert(sizeof(MslCoreStreamJobHeader) == 163,
                "stream job header wire size");
 _Static_assert(sizeof(MslCoreItem) == 48, "MslCoreItem wire size");
 _Static_assert(sizeof(MslCoreStoredFrame) == 64, "stored fighter frame wire size");
+_Static_assert(sizeof(MslCoreReplayState) == 16, "replay state wire size");
 _Static_assert(sizeof(MslCoreCompare) == 1302, "MslCoreCompare wire size");
 _Static_assert(sizeof(MslCoreObservationPlayer) == 72,
                "MslCoreObservationPlayer wire size");

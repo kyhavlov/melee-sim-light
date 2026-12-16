@@ -30,6 +30,7 @@ void msl_slippi_state_bind(MslCoreSlippiState* state);
 void msl_slippi_stage_events_begin(const struct MslCoreStageEvents* events);
 bool msl_slippi_fod_platform_height(u8 platform, f32 source_height,
                                     f32* height, bool* changed);
+void msl_slippi_record_fod_platform(u8 platform);
 bool msl_slippi_dreamland_whispy_direction(u8* direction);
 bool msl_slippi_skip_screen_ko_model(void);
 void msl_slippi_apply_fighter_pre_random_seed(void);

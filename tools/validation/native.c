@@ -259,10 +259,13 @@ typedef struct StreamState {
   uint8_t write_buf[IO_CHUNK_BYTES];
   size_t write_len;
   size_t write_off;
-  uint8_t output_row[sizeof(MslCoreCompare) + sizeof(MslCoreStoredFrame)];
+  uint8_t output_row[sizeof(MslCoreCompare) + sizeof(MslCoreStoredFrame) +
+                     sizeof(MslCoreReplayState)];
   size_t output_size;
+  uint32_t stream_flags;
   const uint8_t* stored_expected;
-  uint8_t* regeneration;
+  MslRegenFrame* regeneration;
+  uint8_t* regeneration_items;
   int64_t stored_fighter_rows;
   size_t output_have;
   uint8_t header_written;
@@ -2448,7 +2451,29 @@ static int compare_stored(StreamState* state, int64_t pos, int32_t frame) {
 static void msl_capture_replay_frame(StreamState* state, int64_t pos) {
   const MslCoreCompare* row = (const MslCoreCompare*)(const void*)state->output_row;
   const uint8_t* stored = state->output_row + sizeof(*row);
-  uint8_t* frame = state->regeneration + pos * MSL_REGEN_FRAME_BYTES;
+  MslRegenFrame* captured = &state->regeneration[pos];
+  uint8_t* frame = captured->fighters;
+  captured->stadium_state = row->stadium_state;
+  captured->stadium_type = state->config.stage_flags & MSL_STAGE_STADIUM_TRANSFORMATIONS
+                               ? row->stadium_type : 5;
+  if (state->stream_flags & (MSL_CORE_STREAM_REPLAY | MSL_CORE_STREAM_PLACEMENTS)) {
+    memcpy(&captured->replay, stored + sizeof(MslCoreStoredFrame), sizeof(captured->replay));
+  }
+  if (state->regeneration_items != NULL) {
+    uint8_t* dest = state->regeneration_items + pos * MSL_CORE_MAX_ITEMS * MSL_REGEN_ITEM_BYTES;
+    for (int i = 0; i < MSL_CORE_MAX_ITEMS && row->items[i].exists; ++i) {
+      uint32_t id = msl_core_get_le32(&row->items[i].spawn_id);
+      uint16_t instance = msl_core_get_le16(&row->items[i].instance_id);
+      dest[0] = (uint8_t)(id >> 24);
+      dest[1] = (uint8_t)(id >> 16);
+      dest[2] = (uint8_t)(id >> 8);
+      dest[3] = (uint8_t)id;
+      dest[4] = (uint8_t)(instance >> 8);
+      dest[5] = (uint8_t)instance;
+      dest += MSL_REGEN_ITEM_BYTES;
+      ++captured->item_count;
+    }
+  }
   for (int follower = 0; follower < 2; ++follower) {
     for (int player = 0; player < state->replay->num_players; ++player) {
       const uint8_t* present = follower ? state->rows->follower_present[player]
@@ -2532,8 +2557,7 @@ static void refill_write_buffer(StreamState* state) {
   if (!state->header_written) {
     if (state->server_protocol) {
       msl_core_put_le32(state->write_buf, (uint32_t)(state->process_end_pos + 1));
-      msl_core_put_le32(state->write_buf + 4,
-                       state->output_size > sizeof(MslCoreCompare) ? MSL_CORE_STREAM_STORED : 0);
+      msl_core_put_le32(state->write_buf + 4, state->stream_flags);
       state->write_len = 8;
     }
     memcpy(state->write_buf + state->write_len, &state->config, sizeof(state->config));
@@ -2911,7 +2935,12 @@ static int stream_runner(const char* qemu_path, const char* sysroot, const char*
     snprintf(error, error_size, "posix_spawn file action: %s", strerror(spawn_error));
     goto done;
   }
-  char* stream = state->output_size > sizeof(MslCoreCompare) ? "--stream-stored" : "--stream";
+  char* stream = "--stream";
+  if (state->stream_flags & (MSL_CORE_STREAM_REPLAY | MSL_CORE_STREAM_PLACEMENTS)) {
+    stream = "--stream-replay";
+  } else if (state->stream_flags & MSL_CORE_STREAM_STORED) {
+    stream = "--stream-stored";
+  }
   if (direct_native) {
     char* const argv[] = {(char*)binary_path, (char*)data_root, stream, NULL};
     spawn_error = posix_spawn(&child, binary_path, &actions, NULL, argv, environ);
@@ -3450,14 +3479,33 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
       PyErr_SetString(PyExc_ValueError, "regeneration requires validation of every output frame");
       goto done;
     }
-    state.regeneration = calloc((size_t)rows.count, MSL_REGEN_FRAME_BYTES);
+    state.regeneration = calloc((size_t)rows.count, sizeof(*state.regeneration));
     if (state.regeneration == NULL) {
       PyErr_NoMemory();
       goto done;
     }
+    if (msl_slp_payload_size(regenerate_slp, regenerate_size, 0x3B) == 42) {
+      state.regeneration_items = calloc((size_t)rows.count, MSL_CORE_MAX_ITEMS * MSL_REGEN_ITEM_BYTES);
+      if (state.regeneration_items == NULL) {
+        PyErr_NoMemory();
+        goto done;
+      }
+    }
+    if ((replay.stage_id == MSL_STAGE_FOUNTAIN_OF_DREAMS ||
+         replay.stage_id == MSL_STAGE_DREAM_LAND_N64) &&
+        msl_slp_payload_size(regenerate_slp, regenerate_size, 0x3F) == 0) {
+      state.stream_flags |= MSL_CORE_STREAM_REPLAY;
+    }
+    if (msl_slp_payload_size(regenerate_slp, regenerate_size, 0x39) == 2) {
+      state.stream_flags |= MSL_CORE_STREAM_PLACEMENTS;
+    }
   }
   if (state.stored_expected || state.regeneration) {
+    state.stream_flags |= MSL_CORE_STREAM_STORED;
     state.output_size += sizeof(MslCoreStoredFrame);
+  }
+  if (state.stream_flags & (MSL_CORE_STREAM_REPLAY | MSL_CORE_STREAM_PLACEMENTS)) {
+    state.output_size += sizeof(MslCoreReplayState);
   }
   if (start_frame_obj != Py_None) {
     long long requested = PyLong_AsLongLong(start_frame_obj);
@@ -3520,7 +3568,8 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
       state.result.first_mismatch_frame == INT64_MIN) {
     int32_t first = get_i32(&replay.frame_id, rows.raw[0]);
     PyObject* slp = msl_regenerate_slp(regenerate_slp, regenerate_size, state.regeneration,
-                                       first, (size_t)rows.count, finalized_through != INT32_MAX);
+                                       state.regeneration_items, first, (size_t)rows.count,
+                                       finalized_through != INT32_MAX);
     if (dict_set_owned(result, "regenerated_slp", slp) != 0) {
       Py_CLEAR(result);
     }
@@ -3528,6 +3577,7 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
 
 done:
   free(state.regeneration);
+  free(state.regeneration_items);
   for (i = 0; i < MSL_CORE_MAX_PLAYERS; ++i) {
     free(rows.player_raw[i]);
     free(rows.player_present[i]);

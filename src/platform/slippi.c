@@ -79,7 +79,10 @@ bool msl_slippi_fod_platform_height(u8 platform, f32 source_height,
     return true;
 }
 
-
+void msl_slippi_record_fod_platform(u8 platform)
+{
+    msl_bound_slippi_state->fod_platform_changed_mask |= (u8)(1U << platform);
+}
 
 bool msl_slippi_dreamland_whispy_direction(u8* direction)
 {

@@ -15,10 +15,14 @@ Use `--start` and `--limit` for a range, or `--output` to choose the output path
 `--workers` overrides the worker count. On Linux, `--cores 0,2,4,6` pins one
 worker per listed CPU. `--compression-level` overrides the Deflate level.
 
-Regenerated replays preserve metadata, notes, finalized gameplay events, and the
-recording version. Captures labeled 3.17 that use the 3.18 stage event layout
-are written as 3.18 with `source_version` in the manifest. The Post-Frame
-payload size identifies the added stored fighter state.
+Regenerated replays preserve metadata, notes, and finalized gameplay events.
+The converter upgrades supported older recordings to Slippi 3.20.0. It records
+missing stage events, item instance IDs, and placements from the validated
+simulation. As in Slippi Playback, raw stick axes absent from the source are
+written as zero. These replays carry the Playback scene and retain their source
+scene and input layout in metadata so MSL can apply the original replay rules.
+The recorded processed inputs remain intact. Missing ranked player data uses
+the empty Game Start values. The manifest records the source version.
 The converter preserves the recorded Game End event. If the event is missing
 and a finalized singles match ends with exactly one player out of stocks, the
 manifest records `game_end: "missing"` and the winning port.

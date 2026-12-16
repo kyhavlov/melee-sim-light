@@ -591,6 +591,11 @@ void grIzumi_801CC358(Ground_GObj* gobj)
     if (r29) {
         HSD_JObj* jobj2 = HSD_JObjGetChild(jobj);
         if (jobj2 != NULL) {
+#ifdef MSL_CORE_HOSTED
+            // Recording/Stages/SendFountainInfo.asm hooks this publication.
+            extern void msl_slippi_record_fod_platform(u8 platform);
+            msl_slippi_record_fod_platform(1 - gp->gv.izumi3.xC8);
+#endif
             float f = gp->gv.izumi3.xD0 / (double) gp->gv.izumi3.xD8;
             if (f < 0.01f) {
                 f = 0.01f;

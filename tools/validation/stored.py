@@ -19,6 +19,25 @@ from tools.validation.slpz import (
 POST_FRAME = 0x38
 STORED_OFFSET = 0x55
 STORED_END = 0x5D
+STORED_VERSION = (3, 20, 0)
+# Slippi 3.20 changed Game Start as well as Post Frame. Earlier widths
+# leave fields unrecorded, including controller samples and item instance IDs.
+_V320_PAYLOAD_SIZES = {
+    0x10: 516,  # Message Splitter
+    0x36: 828,  # Game Start
+    0x37: 66,   # Pre Frame
+    POST_FRAME: STORED_END - 1,
+    0x39: 6,    # Game End
+    0x3A: 12,   # Frame Start
+    0x3B: 44,   # Item Update
+    0x3C: 8,    # Frame Bookend
+    0x3F: 9,    # Fountain of Dreams platform
+    0x40: 5,    # Whispy
+    0x41: 8,    # Stadium transformation
+}
+_STAGE_EVENT_SIZES = bytes.fromhex("3f 00 09 40 00 05 41 00 08")
+_STAGES_WITHOUT_STAGE_EVENTS = (8, 31, 32)  # Yoshi's Story, Battlefield, Final Destination
+_METADATA = b"U\x08metadata{"
 HITSTUN_FLAGS = 0x29
 VISIBILITY_FLAGS = 0x2A
 MISC_AS = 0x2B
@@ -58,6 +77,68 @@ def _sizes(raw: bytes) -> tuple[list[int], int]:
     if raw[:11] != RAW_HEADER:
         raise ValueError("invalid Slippi replay header")
     return _event_sizes(raw[15:273])
+
+
+def promote_stored_version(raw: bytes, *, source_pre_size: int | None = None) -> bytes:
+    """Write 3.20 after any missing gameplay events have been reconstructed."""
+    sizes, count = _sizes(raw)
+    start = 17 + 3 * count
+    version = tuple(raw[start + 1:start + 4])
+    if source_pre_size is None:
+        earliest_version = (3, 17, 0)
+        start_sizes = (760, 828)
+    else:
+        earliest_version = (3, 7, 0)
+        start_sizes = (420, 584, 701, 760, 828)
+    if (raw[start:start + 1] != b"\x36" or not earliest_version <= version < STORED_VERSION
+            or sizes[0x36] not in start_sizes):
+        return raw
+    end = start + 1 + sizes[0x36]
+    raw_length = int.from_bytes(raw[11:15], "big")
+    if not end <= 15 + raw_length <= len(raw):
+        raise ValueError("invalid replay Game Start length")
+    stage = struct.unpack_from(">H", raw, start + 0x13)[0]
+    declare_stage_events = (
+        version == (3, 17, 0) and sizes[0x3F:0x42] == [0, 0, 0]
+        and stage in _STAGES_WITHOUT_STAGE_EVENTS and raw[16] <= 255 - len(_STAGE_EVENT_SIZES)
+    )
+    for command, size in _V320_PAYLOAD_SIZES.items():
+        if command == 0x36 or (declare_stage_events and 0x3F <= command <= 0x41):
+            continue
+        if sizes[command] != size:
+            return raw
+
+    header = bytearray(raw[:start])
+    if declare_stage_events:
+        header[16] += len(_STAGE_EVENT_SIZES)
+        header.extend(_STAGE_EVENT_SIZES)
+    offset = next(pos for pos in range(17, start, 3) if header[pos] == 0x36)
+    struct.pack_into(">H", header, offset + 1, 828)
+    game_start = bytearray(raw[start:end])
+    game_start[1:4] = bytes(STORED_VERSION)
+    game_start.extend(bytes(828 - sizes[0x36]))
+    # Playback records its language and scene. The hosted NTSC match uses
+    # English and sources without raw inputs need Playback's processed inputs.
+    if sizes[0x36] < 701:
+        game_start[0x2BD] = 1
+    raw_end = 15 + raw_length
+    metadata = memoryview(raw)[raw_end:]
+    marker = b""
+    if source_pre_size in (63, 64):
+        minor, major = game_start[0x1A3:0x1A5]
+        marker = (b"U\x0fmslRegeneration{U\x05scene{U\x05minorl" + struct.pack(">i", minor) +
+                  b"U\x05majorl" + struct.pack(">i", major) + b"}U\x0cpreFrameSizel" +
+                  struct.pack(">i", source_pre_size) + b"}")
+        game_start[0x1A3:0x1A5] = b"\x01\x0e"
+        if raw.startswith(_METADATA, raw_end):
+            marker = _METADATA + marker
+            metadata = metadata[len(_METADATA):]
+        elif metadata == b"}":
+            marker = _METADATA + marker + b"}"
+        else:
+            raise ValueError("unsupported metadata layout for regenerated inputs")
+    struct.pack_into(">I", header, 11, raw_length + len(header) - start + 828 - sizes[0x36])
+    return b"".join((header, game_start, memoryview(raw)[end:raw_end], marker, metadata))
 
 
 def expected_stored(raw: bytes, sidecar: StoredSidecar | None, root: Path, *,

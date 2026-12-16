@@ -16,11 +16,70 @@ from tools.validation.admission import replay_events
 from tools.validation.deflate_zip import DeflateZipFile, deflate_member
 from tools.validation.reconstruct_cstick import _replace_fields
 from tools.validation.slpz import decompress_slpz
-from tools.validation.stored import POST_FRAME, _post_rows, _sizes, expected_stored
+from tools.validation.stored import (
+    POST_FRAME, _post_rows, _sizes, expected_stored, promote_stored_version,
+)
 from tools.validation.validate_replay import NATIVE, NATIVE_BINARY, load_suite
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("short_payload", [None, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x3B, 0x3C])
+def test_promote_stored_version_requires_full_layout(short_payload):
+    sizes = {
+        0x10: 516, 0x36: 828, 0x37: 66, 0x38: 92, 0x39: 6, 0x3A: 12,
+        0x3B: 44, 0x3C: 8, 0x3D: 4096, 0x3F: 9, 0x40: 5, 0x41: 8,
+    }
+    if short_payload is not None:
+        sizes[short_payload] -= 1
+    table = b"".join(struct.pack(">BH", event, size) for event, size in sizes.items())
+    start = b"\x36\x03\x13\x01\x00" + bytes(sizes[0x36] - 4)
+    stream = b"\x35" + bytes([len(table) + 1]) + table + start
+    raw = b"{U\x03raw[$U#l" + struct.pack(">I", len(stream)) + stream + b"U\x08metadata{}}"
+    result = promote_stored_version(raw)
+    if short_payload is None:
+        version = 18 + len(table)
+        assert result == raw[:version] + b"\x03\x14\x00" + raw[version + 3:]
+        assert promote_stored_version(result) is result
+    else:
+        assert result is raw
+
+
+@pytest.mark.parametrize(("version", "stage", "upgrade"), [
+    (b"\x03\x11\x00", 8, True),
+    (b"\x03\x11\x00", 28, False),
+    (b"\x03\x12\x00", 28, True),
+    (b"\x03\x13\x00", 28, True),
+    (b"\x03\x13\x01", 28, True),
+])
+def test_promote_stored_version_backfills_game_start(version, stage, upgrade):
+    sizes = {
+        0x10: 516, 0x36: 760, 0x37: 66, 0x38: 92, 0x39: 6, 0x3A: 12,
+        0x3B: 44, 0x3C: 8, 0x3D: 4096,
+    }
+    stage_sizes = {0x3F: 9, 0x40: 5, 0x41: 8}
+    if version >= b"\x03\x12\x00":
+        sizes.update(stage_sizes)
+    table = b"".join(struct.pack(">BH", event, size) for event, size in sizes.items())
+    start = bytearray(b"\x36" + version + bytes(757))
+    struct.pack_into(">H", start, 0x13, stage)
+    end = b"\x39\x02\xff\x00\x01\xff\xff"
+    metadata = b"U\x08metadata{}}"
+    events = b"\x35" + bytes([len(table) + 1]) + table + start + end
+    raw = b"{U\x03raw[$U#l" + struct.pack(">I", len(events)) + events + metadata
+    result = promote_stored_version(raw)
+    if not upgrade:
+        assert result is raw
+        return
+    new_sizes, count = _sizes(result)
+    offset = 17 + 3 * count
+    assert new_sizes[0x36] == 828
+    assert new_sizes[0x3F:0x42] == list(stage_sizes.values())
+    assert result[offset:offset + 829] == b"\x36\x03\x14\x00" + start[4:] + bytes(68)
+    assert result[offset + 829:] == end + metadata
+    assert int.from_bytes(result[11:15], "big") == len(result) - 15 - len(metadata)
+    assert promote_stored_version(result) is result
 
 
 def test_deflated_members_with_zip64_and_manifest(tmp_path, monkeypatch):
@@ -98,6 +157,14 @@ def falcon_recording():
     return decompress_slpz((ROOT / case.replay).read_bytes()), case.stored_sidecar
 
 
+def _assert_rechecks_exactly(source, member):
+    destination = source.with_name("rechecked.zip")
+    result = regenerate_zip(source, destination, workers=1, cores=(), relaxed_floats=False)
+    assert result["outcomes"] == {"already_recorded": 1}
+    with ZipFile(source) as original, ZipFile(destination) as rechecked:
+        assert rechecked.read(member) == original.read(member)
+
+
 @pytest.mark.parametrize("workers_per_process", [1, 8])
 def test_regenerated_zip_preserves_legacy_rows_and_matches_dolphin(
     tmp_path, falcon_recording, monkeypatch, workers_per_process
@@ -107,12 +174,20 @@ def test_regenerated_zip_preserves_legacy_rows_and_matches_dolphin(
     old_sizes, old_count = _sizes(raw)
     old_rows = _post_rows(raw, old_sizes, old_count)
     version_offset = 18 + 3 * old_count
+    recorded_version = list(raw[version_offset:version_offset + 3])
     mislabeled = raw[:version_offset] + b"\x03\x11\x00" + raw[version_offset + 3:]
     original_end = 15 + int.from_bytes(raw[11:15], "big")
     events = raw[15:original_end]
     concatenated = raw[:11] + struct.pack(">I", 2 * len(events)) + events * 2 + raw[original_end:]
     overlong = raw[:11] + struct.pack(">I", len(events) + 8) + raw[15:]
     notes = b"U\x05notes{U\x05countl\x00\x00\x00\x01}"
+    start = version_offset - 1
+    start_end = start + 1 + old_sizes[0x36]
+    extra = bytes(828 - old_sizes[0x36])
+    promotable = bytearray(raw[:start_end] + extra + raw[start_end:])
+    size_offset = next(offset for offset in range(17, start, 3) if raw[offset] == 0x36)
+    struct.pack_into(">H", promotable, size_offset + 1, 828)
+    struct.pack_into(">I", promotable, 11, len(events) + len(extra))
 
     source = tmp_path / "original.zip"
     destination = tmp_path / "regenerated.zip"
@@ -123,13 +198,14 @@ def test_regenerated_zip_preserves_legacy_rows_and_matches_dolphin(
         archive.writestr("overlong.slp", overlong)
         archive.writestr("mislabeled.slp", mislabeled)
         archive.writestr("annotated.slp", raw[:-1] + notes + raw[-1:])
+        archive.writestr("promotable.slp", promotable)
 
     result = regenerate_zip(source, destination, workers=2, cores=())
-    assert result["outcomes"] == {"regenerated": 5, "parse_failed": 1}
+    assert result["outcomes"] == {"regenerated": 6, "parse_failed": 1}
     with ZipFile(destination) as archive:
         assert set(archive.namelist()) == {
             "original.slp", "truncated.slp", "overlong.slp", "mislabeled.slp",
-            "annotated.slp", "regeneration.jsonl",
+            "annotated.slp", "promotable.slp", "regeneration.jsonl",
         }
         manifest = {row["member"]: row
                     for row in map(json.loads, archive.read("regeneration.jsonl").splitlines())}
@@ -144,13 +220,15 @@ def test_regenerated_zip_preserves_legacy_rows_and_matches_dolphin(
         assert "unexpected Slippi event 0x35" in manifest["concatenated.slp"]["error"]
         assert manifest["overlong.slp"]["repaired_envelope"]
         assert manifest["mislabeled.slp"]["source_version"] == [3, 17, 0]
-        assert manifest["mislabeled.slp"]["version"] == [3, 18, 0]
+        assert manifest["mislabeled.slp"]["version"] == [3, 20, 0]
+        assert manifest["original.slp"]["source_version"] == recorded_version
+        assert manifest["promotable.slp"]["source_version"] == recorded_version
+        assert manifest["promotable.slp"]["version"] == [3, 20, 0]
         new_raw = archive.read("original.slp")
+        assert archive.read("promotable.slp") == new_raw
         assert archive.read("annotated.slp") == new_raw[:-1] + notes + new_raw[-1:]
         assert archive.read("overlong.slp") == new_raw
-        assert archive.read("mislabeled.slp") == (
-            new_raw[:version_offset] + b"\x03\x12\x00" + new_raw[version_offset + 3:]
-        )
+        assert archive.read("mislabeled.slp") == new_raw
 
     new_sizes, new_count = _sizes(new_raw)
     assert new_sizes[POST_FRAME] == 92
@@ -169,6 +247,39 @@ def test_regenerated_zip_preserves_legacy_rows_and_matches_dolphin(
     assert game.frames.field("id").to_pylist() == sorted({frame for frame, _, _ in old_rows})
     with pytest.raises(FileExistsError):
         regenerate_zip(source, destination, workers=1, cores=())
+
+
+@pytest.mark.parametrize(("recording", "pre_size"), [
+    ("peach/ScaryFrankPorcupine.slpz", 63),
+    ("marios/64303_master-platinum-f57bf677ef721a6e844c0398.slpz", 64),
+])
+def test_regenerate_missing_raw_axes(tmp_path, recording, pre_size):
+    if not NATIVE.is_file() or not NATIVE_BINARY.is_file():
+        pytest.skip("native replay validation artifacts are unavailable")
+    source = tmp_path / "source.zip"
+    destination = tmp_path / "regenerated.zip"
+    with ZipFile(source, "w") as archive:
+        archive.write(ROOT / "replays/validation" / recording, "game.slpz")
+    result = regenerate_zip(source, destination, workers=1, cores=(), relaxed_floats=False)
+    assert result["outcomes"] == {"regenerated": 1}
+    with ZipFile(destination) as archive:
+        output = archive.read("game.slp")
+    game = regenerate_replays._read_replay(output)
+    assert game.start["slippi"]["version"] == [3, 20, 0]
+    assert game.start["scene"] == {"major": 14, "minor": 1}
+    assert game.metadata["mslRegeneration"] == {
+        "preFrameSize": pre_size, "scene": {"major": 8, "minor": 2},
+    }
+    assert any(game.frames.field("item").values.field("instance_id").to_pylist())
+    if pre_size == 64:
+        assert len(game.frames.field("fod_platform").values) > 0
+    for port in game.frames.field("ports").flatten():
+        pre = port.field("leader").field("pre")
+        assert not any(pre.field("raw_analog_cstick_x").to_pylist())
+        assert not any(pre.field("raw_analog_cstick_y").to_pylist())
+        if pre_size == 63:
+            assert not any(pre.field("raw_analog_y").to_pylist())
+    _assert_rechecks_exactly(destination, "game.slp")
 
 
 @pytest.mark.parametrize("post_size", [0x48, 0x4C])
@@ -193,21 +304,18 @@ def test_regenerate_legacy_post_frame(tmp_path, falcon_recording, monkeypatch, p
     legacy_frames = _replace_fields(game.frames, ports=_replace_fields(ports, **players))
     legacy_game = SimpleNamespace(frames=legacy_frames, start=game.start,
                                   metadata=game.metadata, end=game.end)
-    # Peppi uses the declared recording version to select columns. Supply
-    # the older Post-Frame schema while keeping the fixture's raw inputs.
-    monkeypatch.setattr(regenerate_replays, "_read_slippi", lambda *_: legacy_game)
-
+    # Strip the scene frame counter and placements as well as fighter state.
+    legacy_sizes = {POST_FRAME: post_size, 0x3A: 8, 0x39: 2}
     sizes, count = _sizes(raw)
     pos = 17 + 3 * count
     end = 15 + int.from_bytes(raw[11:15], "big")
     legacy = bytearray(raw[:pos])
     for index in range(17, pos, 3):
-        if legacy[index] == POST_FRAME:
-            struct.pack_into(">H", legacy, index + 1, post_size)
+        if legacy[index] in legacy_sizes:
+            struct.pack_into(">H", legacy, index + 1, legacy_sizes[legacy[index]])
     while pos < end:
         command = raw[pos]
-        event = raw[pos:pos + 1 + sizes[command]]
-        legacy.extend(event[:post_size + 1] if command == POST_FRAME else event)
+        legacy.extend(raw[pos:pos + 1 + legacy_sizes.get(command, sizes[command])])
         pos += 1 + sizes[command]
     struct.pack_into(">I", legacy, 11, len(legacy) - 15)
     legacy.extend(raw[end:])
@@ -216,7 +324,10 @@ def test_regenerate_legacy_post_frame(tmp_path, falcon_recording, monkeypatch, p
     destination = tmp_path / "output.zip"
     with ZipFile(source, "w") as archive:
         archive.writestr("legacy.slp", legacy)
-    result = regenerate_zip(source, destination, workers=1, cores=(), relaxed_floats=False)
+    # Peppi selects columns by version. Supply the older schema only on input.
+    with monkeypatch.context() as patch:
+        patch.setattr(regenerate_replays, "_read_slippi", lambda *_: legacy_game)
+        result = regenerate_zip(source, destination, workers=1, cores=(), relaxed_floats=False)
     assert result["outcomes"] == {"regenerated": 1}
     with ZipFile(destination) as archive:
         output = archive.read("legacy.slp")
@@ -224,11 +335,11 @@ def test_regenerate_legacy_post_frame(tmp_path, falcon_recording, monkeypatch, p
     new_rows = _post_rows(output, *_sizes(output))
     assert old_rows.keys() == new_rows.keys()
     assert all(new_rows[key].startswith(row) for key, row in old_rows.items())
-    rechecked = tmp_path / "rechecked.zip"
-    result = regenerate_zip(destination, rechecked, workers=1, cores=(), relaxed_floats=False)
-    assert result["outcomes"] == {"already_recorded": 1}
-    with ZipFile(rechecked) as archive:
-        assert archive.read("legacy.slp") == output
+    upgraded = regenerate_replays._read_replay(output)
+    assert upgraded.end == game.end
+    counters = upgraded.frames.field("start").field("scene_frame_counter")
+    assert counters.to_pylist() == list(range(len(counters)))
+    _assert_rechecks_exactly(destination, "legacy.slp")
 
 
 def test_regenerate_rejects_custom_legacy_post_frame(tmp_path, falcon_recording):
@@ -583,6 +694,7 @@ def test_split_fma_regeneration_requires_an_exact_replay(tmp_path):
                     for row in map(json.loads, archive.read("regeneration.jsonl").splitlines())}
         assert manifest["original.slp"]["jit_arithmetic"] == "split-fma"
         assert "tolerated_values" not in manifest["original.slp"]
+    _assert_rechecks_exactly(destination, "original.slp")
 
 
 def test_uninitialized_lcancel_only_on_transform_frame(tmp_path):

@@ -18,6 +18,7 @@ import time
 from contextlib import closing
 from multiprocessing.connection import wait
 from pathlib import Path
+from types import SimpleNamespace
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
 
 from peppi_py import _read_slippi
@@ -43,9 +44,14 @@ from tools.validation.admission import (
     whispy_patch,
 )
 from tools.validation.deflate_zip import DeflateZipFile, deflate_member
-from tools.validation.reconstruct_cstick import CStickRecovery, msl_has_placeholder_cstick
+from tools.validation.reconstruct_cstick import (
+    CStickRecovery, msl_has_placeholder_cstick, without_unrecorded_raw_inputs,
+)
 from tools.validation.slpz import decompress_slpz
-from tools.validation.stored import POST_FRAME, STORED_END, STORED_OFFSET, _sizes, expected_stored
+from tools.validation.stored import (
+    POST_FRAME, STORED_END, STORED_OFFSET, STORED_VERSION, _sizes, expected_stored,
+    promote_stored_version,
+)
 
 
 REPLAY_SUFFIXES = (".slp", ".slp.gz", ".slpz", ".slpz.gz")
@@ -403,8 +409,9 @@ def _validate_replay_profiles(compare, game, codes, *, relaxed_floats, stored, m
             # Samus's grapple consumes RNG after the per-fighter callbacks.
             attempt(recorded_leader_rng=True, relaxed_floats=False)
 
-    if not stored and has_ice_climbers and (not passed() or selected[0]["tolerated_values"]):
+    if has_ice_climbers and (not passed() or selected[0]["tolerated_values"]):
         # Older Dolphin builds can split a double multiply-add in Nana's blend.
+        # Revalidating a backfill still needs the recording's arithmetic.
         try:
             split_fnmsubs = None
             alternate = attempt(jit_arithmetic=1, relaxed_floats=False)
@@ -456,6 +463,7 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
                 relaxed_floats = False
             sizes, count = _sizes(raw)
             game_start = 17 + 3 * count
+            source_version = list(raw[game_start + 1:game_start + 4])
             stage_event_version_normalized = (
                 raw[game_start:game_start + 5] == b"\x36\x03\x11\x00\x00"
                 and sizes[0x3A] == 12
@@ -490,12 +498,22 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
                 raise
             return None, {"status": "parse_failed", "error": str(exc)}
         post_size = sizes[POST_FRAME]
-        # Backfilled replays retain the original version and use the exact
-        # stored-state layout. Older, longer payloads are custom extensions.
+        # Older, longer payloads are custom extensions.
         version = tuple(game.start["slippi"]["version"])
         if ((post_size < STORED_END - 1 and post_size not in (0x48, 0x4C, 0x50, STORED_OFFSET - 1))
-                or (post_size > STORED_END - 1 and version < (3, 20, 0))):
+                or (post_size > STORED_END - 1 and version < STORED_VERSION)):
             return None, {"status": "unsupported", "reasons": ["post-frame-layout"]}
+        source_pre_size = sizes[0x37]
+        provenance = (game.metadata or {}).get("mslRegeneration", {})
+        if (version == STORED_VERSION and game.start.get("scene", {}).get("major") == 0x0E
+                and isinstance(provenance, dict) and provenance.get("preFrameSize") in (63, 64)
+                and isinstance(provenance.get("scene"), dict)):
+            source_pre_size = provenance["preFrameSize"]
+            game = SimpleNamespace(
+                start=dict(game.start, scene=provenance["scene"]),
+                frames=without_unrecorded_raw_inputs(game.frames, source_pre_size),
+                metadata=game.metadata, end=game.end,
+            )
         terminal_bookend = (
             bookend is not None and len(game.frames) > 0
             and game.frames.field("id")[-1].as_py() == bookend[0]
@@ -536,7 +554,7 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
         if has_ucf_084_cardinals(codes):
             # Playback can publish zero raw C-stick bytes when its source
             # replay only supplied the processed stick axes.
-            missing_cstick = sizes[0x37] == 0x40 or (
+            missing_cstick = source_pre_size in (63, 64) or (
                 scene == 0x0E and msl_has_placeholder_cstick(game.frames, ports)
             )
         played_on = game.metadata.get("playedOn")
@@ -614,6 +632,9 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
         if post_size >= STORED_END - 1:
             stored = expected_stored(raw, None, validation.ROOT,
                                      finalized_through=finalized_through)
+        prepared_output = promote_stored_version(raw) if stored else raw
+        rewrite_events = (not stored or finalized_through is not None or
+                          (version < STORED_VERSION and prepared_output is raw))
     except (BadZipFile, EOFError, OSError, RuntimeError, ValueError) as exc:
         return None, {"status": "error", "error": str(exc)}
 
@@ -647,7 +668,7 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
             slippi_patches=slippi_patches(codes, stage_id=game.start["stage"],
                                          allow_unused_legacy_wobble=not has_ice_climbers),
             stored_expected=stored,
-            regenerate_slp=b"" if stored and finalized_through is None else raw,
+            regenerate_slp=raw if rewrite_events else b"",
             whispy_dead_fighter_fix=whispy,
             legacy_screen_ko=legacy_screen_ko,
             stadium_monitor_view=stadium_monitor_view,
@@ -713,6 +734,8 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
                     output, report = _regenerate_replay(name, prefix, native, pool, timeout,
                                                         False, include_finalized_prefixes)
                     if output is not None:
+                        if report["version"] != source_version:
+                            report["source_version"] = source_version
                         report.pop("winner", None)
                         report.update(repaired_envelope=True, complete=False, finalized_through=through,
                                       discarded_tail_frames=int(ids.max()) - through)
@@ -734,12 +757,7 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
     report = {
         "status": "already_recorded" if stored else "regenerated",
         "frames": result["frames"],
-        "version": game.start["slippi"]["version"],
     }
-    if stage_event_version_normalized:
-        report["source_version"] = [3, 17, 0]
-    elif legacy_netplay_version_normalized:
-        report["source_version"] = [3, 6, 0]
     if retail_camera:
         report["retail_camera"] = True
     if profile.get("projected_magnifier_visibility"):
@@ -796,7 +814,18 @@ def _regenerate_replay(name, raw, native, pool, timeout, relaxed_floats,
                       "tolerated_needle_anchors", "tolerated_cape_states"):
             if result[field]:
                 report[field] = result[field]
-    output = raw if stored and finalized_through is None else result["regenerated_slp"]
+    output = result["regenerated_slp"] if rewrite_events else prepared_output
+    if rewrite_events:
+        try:
+            output = promote_stored_version(output, source_pre_size=sizes[0x37])
+        except ValueError as exc:
+            return None, {"status": "unsupported", "reasons": [str(exc)]}
+    _, event_count = _sizes(output)
+    report["version"] = list(output[18 + 3 * event_count:21 + 3 * event_count])
+    if tuple(report["version"]) < STORED_VERSION:
+        return None, {"status": "unsupported", "reasons": ["3.20-event-layout"]}
+    if report["version"] != source_version:
+        report["source_version"] = source_version
     return (name, output), report
 
 

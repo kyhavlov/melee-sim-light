@@ -14,6 +14,27 @@ def _replace_fields(array, **fields):
                                       mask=array.is_null())
 
 
+def without_unrecorded_raw_inputs(frames, pre_size):
+    """Restore the source input layout when Playback-style fields were zero-filled."""
+    ports = frames.field("ports")
+    missing = {"raw_analog_cstick_x", "raw_analog_cstick_y"}
+    if pre_size == 63:
+        missing.add("raw_analog_y")
+    players = {}
+    for port_name in ports.type.names:
+        port = ports.field(port_name)
+        fighters = {}
+        for role in port.type.names:
+            fighter = port.field(role)
+            pre = fighter.field("pre")
+            names = [name for name in pre.type.names if name not in missing]
+            pre = pa.StructArray.from_arrays([pre.field(name) for name in names], names=names,
+                                             mask=pre.is_null())
+            fighters[role] = _replace_fields(fighter, pre=pre)
+        players[port_name] = _replace_fields(port, **fighters)
+    return _replace_fields(frames, ports=_replace_fields(ports, **players))
+
+
 def msl_has_placeholder_cstick(frames, ports):
     recorded = frames.field("ports")
     varied = False
