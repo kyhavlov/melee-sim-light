@@ -159,12 +159,6 @@ int msl_translate_config(const MslMatchConfig* source, MslCoreMatchConfig* targe
   return 0;
 }
 
-static void translate_inputs(MslBatch* batch, const MslInput inputs[]) {
-  for (uint32_t env = 0; env < batch->size; ++env) {
-    msl_core_translate_input(&batch->inputs[env], &inputs[env]);
-  }
-}
-
 const char* msl_result_string(MslResult result) {
   switch (result) {
     case MSL_OK:
@@ -529,22 +523,13 @@ MslResult msl_batch_step_window_ex(
 MslResult msl_batch_step_masked(MslBatch* batch, const MslInput inputs[],
                                 const uint8_t step_mask[], MslObservation observations[],
                                 MslTerminal terminals[]) {
-  MSL_RUNTIME_ENTRY();
-  MslCoreResult result;
-  if (batch == NULL || inputs == NULL || observations == NULL || terminals == NULL) {
-    return MSL_INVALID_ARGUMENT;
-  }
-  translate_inputs(batch, inputs);
-  result = msl_core_batch_step_matches(batch->runtime, batch->inputs, sizeof(batch->inputs[0]),
-                                       step_mask, step_mask != NULL ? sizeof(step_mask[0]) : 0);
-  return result == MSL_CORE_OK ? msl_batch_observe(batch, observations, terminals)
-                               : public_result(result);
+  return msl_batch_step_window_ex(batch, 1, NULL, inputs, step_mask, observations, terminals,
+                                  NULL);
 }
 
 MslResult msl_batch_step(MslBatch* batch, const MslInput inputs[], MslObservation observations[],
                          MslTerminal terminals[]) {
-  MSL_RUNTIME_ENTRY();
-  return msl_batch_step_masked(batch, inputs, NULL, observations, terminals);
+  return msl_batch_step_window(batch, 1, inputs, observations, terminals);
 }
 
 MslResult msl_batch_copy(MslBatch* destination, const MslBatch* source,
