@@ -329,7 +329,7 @@ NATIVE_LINK_FLAGS ?=
 # Native release uses a strict O1 source profile by default. The audited lists
 # below preserve lower exactness profiles or admit stronger measured owners.
 # `__fmadds` is an MWCC intrinsic, so release emits it directly instead of
-# paying an out-of-line call from every exact O0 source translation unit.
+# paying an out-of-line call for every fused multiply-add.
 NATIVE_RELEASE_CFLAGS := $(CFLAGS) -O1 -fno-pie -fomit-frame-pointer \
 	-fcf-protection=none -fno-asynchronous-unwind-tables -fno-unwind-tables \
 	$(HOSTED_LEGACY_CFLAGS) $(HOST_ARCH_FLAGS) $(FMA_FLAGS) \
@@ -378,10 +378,12 @@ $(PYTHON_OBJ_DIR)/gameplay/MSL/trigf.o: override NATIVE_CFLAGS += -O2 -ffp-contr
 $(PYTHON_OBJ_DIR)/src/runtime/math.o: override NATIVE_CFLAGS += -O2 -ffp-contract=fast -fno-builtin-sinf -fno-builtin-cosf $(FMA_FLAGS)
 
 ifeq ($(NATIVE_RELEASE_PROFILE),1)
-# Fighter callback and item source closures, plus quaternion interpolation,
-# change canonical outputs when admitted at O1. Preserve their measured source
-# profiles while the remaining native closure uses the strict optimized default.
-NATIVE_RELEASE_O0_OBJS := \
+# GCC combines adjacent sinf/cosf queries into host sincosf at higher
+# optimization levels. These units require the two MSL functions in
+# src/MSL/trigf.c to preserve the original game rounding. Keep the
+# Python shared-library build on its previous profile.
+MSL_NATIVE_TRIG_FLAGS := -O2 $(RELEASE_ARCH_FLAGS) -fno-builtin-sinf -fno-builtin-cosf
+MSL_GAME_TRIG_OBJS := \
 	$(filter-out $(addprefix $(NATIVE_OBJ_DIR)/gameplay/melee/ft/,\
 		ftanim.o ftcoll.o ftdynamics.o),\
 		$(filter $(NATIVE_OBJ_DIR)/gameplay/melee/ft/%,$(NATIVE_UPSTREAM_OBJS))) \
@@ -415,18 +417,18 @@ NATIVE_RELEASE_OPT_OBJS := \
 	$(NATIVE_OBJ_DIR)/generated/match_reloc_layout.o \
 	$(NATIVE_OBJ_DIR)/tests/melee_core/replay_bench.o
 $(NATIVE_OBJ_DIR)/gameplay/MSL/trigf.o: override NATIVE_CFLAGS += $(RELEASE_ARCH_FLAGS)
-$(NATIVE_RELEASE_O0_OBJS): override NATIVE_CFLAGS += -O0
+$(MSL_GAME_TRIG_OBJS): override NATIVE_CFLAGS += $(MSL_NATIVE_TRIG_FLAGS)
 $(NATIVE_RELEASE_O1_OBJS): override NATIVE_CFLAGS += -O1 $(RELEASE_ARCH_FLAGS)
 $(NATIVE_RELEASE_O2_OBJS): override NATIVE_CFLAGS += -O2 $(RELEASE_ARCH_FLAGS)
 $(NATIVE_RELEASE_OPT_OBJS): override NATIVE_CFLAGS += -O3 $(RELEASE_ARCH_FLAGS)
-$(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(NATIVE_RELEASE_O0_OBJS)): override NATIVE_CFLAGS += -O0
+$(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(MSL_GAME_TRIG_OBJS)): override NATIVE_CFLAGS += -O0
 $(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(NATIVE_RELEASE_O1_OBJS)): override NATIVE_CFLAGS += -O1 $(RELEASE_ARCH_FLAGS)
 $(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(NATIVE_RELEASE_O2_OBJS)): override NATIVE_CFLAGS += -O2 $(RELEASE_ARCH_FLAGS)
 $(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(NATIVE_RELEASE_OPT_OBJS)): override NATIVE_CFLAGS += -O3 $(RELEASE_ARCH_FLAGS)
 $(PYTHON_OBJ_DIR)/gameplay/MSL/trigf.o: override NATIVE_CFLAGS += $(RELEASE_ARCH_FLAGS)
 endif
 
-NATIVE_FLAGS_SIGNATURE := $(NATIVE_CPPFLAGS)|$(NATIVE_BASE_CFLAGS)|$(NATIVE_LINK_FLAGS)|$(NATIVE_RELEASE_PROFILE)|$(NATIVE_SUBSYSTEM_PROFILE)|$(NATIVE_RELEASE_O0_OBJS)|$(NATIVE_RELEASE_O1_OBJS)|$(NATIVE_RELEASE_O2_OBJS)|$(NATIVE_RELEASE_OPT_OBJS)
+NATIVE_FLAGS_SIGNATURE := $(NATIVE_CPPFLAGS)|$(NATIVE_BASE_CFLAGS)|$(NATIVE_LINK_FLAGS)|$(NATIVE_RELEASE_PROFILE)|$(NATIVE_SUBSYSTEM_PROFILE)|$(MSL_NATIVE_TRIG_FLAGS)|$(MSL_GAME_TRIG_OBJS)|$(NATIVE_RELEASE_O1_OBJS)|$(NATIVE_RELEASE_O2_OBJS)|$(NATIVE_RELEASE_OPT_OBJS)
 
 .PHONY: ppc-layout ppc-layout-check all bootstrap extract ppc native python-library native-release native-release-benchmark runtime-census large-batch-smoke benchmark-prepare benchmark-native subsystem-profile benchmark-9950x3d-vcache-256 benchmark-9950x3d-vcache-512 benchmark-9950x3d-frequency-256 benchmark-9950x3d-frequency-512 wasm wasm-smoke viewer-build viewer viewer-smoke viewer-production-smoke viewer-schema viewer-schema-check lifecycle-benchmark source-check validator validation-suite validation-supported-domain validation-release-supported-domain clean toolchain data-check ppc-smoke native-smoke test test-full format-check slpz-convert FORCE
 
