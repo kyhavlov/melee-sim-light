@@ -327,14 +327,14 @@ HOSTED_LEGACY_CFLAGS := \
 NATIVE_CFLAGS = $(CFLAGS) $(HOST_ARCH_FLAGS) -fno-pie \
 	$(HOSTED_LEGACY_CFLAGS)
 NATIVE_LINK_FLAGS ?=
-# Native release uses a strict O1 source profile by default. The audited lists
-# below preserve lower exactness profiles or admit stronger measured owners.
+# Native and Python releases share strict O2 defaults. The object lists
+# below preserve game trig calls and apply O3 to selected owners.
 # `__fmadds` is an MWCC intrinsic, so release emits it directly instead of
 # paying an out-of-line call for every fused multiply-add.
-NATIVE_RELEASE_CFLAGS := $(CFLAGS) -O1 -fno-pie -fomit-frame-pointer \
+NATIVE_RELEASE_CFLAGS := $(CFLAGS) -fno-pie -fomit-frame-pointer \
 	-fcf-protection=none -fno-asynchronous-unwind-tables -fno-unwind-tables \
 	$(HOSTED_LEGACY_CFLAGS) $(HOST_ARCH_FLAGS) $(FMA_FLAGS) \
-	-DMSL_NATIVE_INLINE_FMADDS
+	-DMSL_NATIVE_INLINE_FMADDS -O2 $(RELEASE_ARCH_FLAGS)
 NATIVE_BASE_CFLAGS := $(NATIVE_CFLAGS)
 WASM_CFLAGS = $(CFLAGS) $(HOSTED_LEGACY_CFLAGS)
 NATIVE_LINK_FLAGS += -pthread
@@ -381,8 +381,7 @@ $(PYTHON_OBJ_DIR)/src/runtime/math.o: override NATIVE_CFLAGS += -O2 -ffp-contrac
 ifeq ($(NATIVE_RELEASE_PROFILE),1)
 # GCC combines adjacent sinf/cosf queries into host sincosf at higher
 # optimization levels. These units require the two MSL functions in
-# src/MSL/trigf.c to preserve the original game rounding. Keep the
-# Python shared-library build on its previous profile.
+# src/MSL/trigf.c to preserve the original game rounding.
 MSL_NATIVE_TRIG_FLAGS := -O2 $(RELEASE_ARCH_FLAGS) -fno-builtin-sinf -fno-builtin-cosf
 MSL_GAME_TRIG_OBJS := \
 	$(filter-out $(addprefix $(NATIVE_OBJ_DIR)/gameplay/melee/ft/,\
@@ -390,14 +389,8 @@ MSL_GAME_TRIG_OBJS := \
 		$(filter $(NATIVE_OBJ_DIR)/gameplay/melee/ft/%,$(NATIVE_UPSTREAM_OBJS))) \
 	$(filter $(NATIVE_OBJ_DIR)/gameplay/melee/it/%,$(NATIVE_UPSTREAM_OBJS)) \
 	$(NATIVE_OBJ_DIR)/gameplay/sysdolphin/baselib/quatlib.o
-NATIVE_RELEASE_O1_OBJS := \
-	$(NATIVE_OBJ_DIR)/gameplay/melee/mp/mpcoll.o
-NATIVE_RELEASE_O2_OBJS := \
-	$(NATIVE_OBJ_DIR)/gameplay/melee/ft/ftcoll.o \
-	$(NATIVE_OBJ_DIR)/gameplay/melee/ft/ftdynamics.o \
-	$(NATIVE_OBJ_DIR)/gameplay/melee/lb/lb_00B0.o \
-	$(NATIVE_OBJ_DIR)/src/runtime/camera.o
 NATIVE_RELEASE_OPT_OBJS := \
+	$(NATIVE_OBJ_DIR)/gameplay/melee/mp/mpcoll.o \
 	$(NATIVE_OBJ_DIR)/gameplay/melee/ft/ftanim.o \
 	$(NATIVE_OBJ_DIR)/gameplay/melee/lb/lbspdisplay.o \
 	$(NATIVE_OBJ_DIR)/gameplay/melee/lb/lbvector.o \
@@ -417,23 +410,38 @@ NATIVE_RELEASE_OPT_OBJS := \
 	$(NATIVE_OBJ_DIR)/generated/native_dat_layout.o \
 	$(NATIVE_OBJ_DIR)/generated/match_reloc_layout.o \
 	$(NATIVE_OBJ_DIR)/tests/melee_core/replay_bench.o
-$(NATIVE_OBJ_DIR)/gameplay/MSL/trigf.o: override NATIVE_CFLAGS += $(RELEASE_ARCH_FLAGS)
-$(MSL_GAME_TRIG_OBJS): override NATIVE_CFLAGS += $(MSL_NATIVE_TRIG_FLAGS)
-$(NATIVE_RELEASE_O1_OBJS): override NATIVE_CFLAGS += -O1 $(RELEASE_ARCH_FLAGS)
-$(NATIVE_RELEASE_O2_OBJS): override NATIVE_CFLAGS += -O2 $(RELEASE_ARCH_FLAGS)
-$(NATIVE_RELEASE_OPT_OBJS): override NATIVE_CFLAGS += -O3 $(RELEASE_ARCH_FLAGS)
-$(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(MSL_GAME_TRIG_OBJS)): override NATIVE_CFLAGS += -O0
-$(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(NATIVE_RELEASE_O1_OBJS)): override NATIVE_CFLAGS += -O1 $(RELEASE_ARCH_FLAGS)
-$(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(NATIVE_RELEASE_O2_OBJS)): override NATIVE_CFLAGS += -O2 $(RELEASE_ARCH_FLAGS)
-$(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(NATIVE_RELEASE_OPT_OBJS)): override NATIVE_CFLAGS += -O3 $(RELEASE_ARCH_FLAGS)
-$(PYTHON_OBJ_DIR)/gameplay/MSL/trigf.o: override NATIVE_CFLAGS += $(RELEASE_ARCH_FLAGS)
+$(MSL_GAME_TRIG_OBJS) \
+$(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(MSL_GAME_TRIG_OBJS)): override NATIVE_CFLAGS += $(MSL_NATIVE_TRIG_FLAGS)
+$(NATIVE_RELEASE_OPT_OBJS) \
+$(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(NATIVE_RELEASE_OPT_OBJS)): override NATIVE_CFLAGS += -O3
 endif
 
-NATIVE_FLAGS_SIGNATURE := $(NATIVE_CPPFLAGS)|$(NATIVE_BASE_CFLAGS)|$(NATIVE_LINK_FLAGS)|$(NATIVE_RELEASE_PROFILE)|$(NATIVE_SUBSYSTEM_PROFILE)|$(MSL_NATIVE_TRIG_FLAGS)|$(MSL_GAME_TRIG_OBJS)|$(NATIVE_RELEASE_O1_OBJS)|$(NATIVE_RELEASE_O2_OBJS)|$(NATIVE_RELEASE_OPT_OBJS)
+ifneq ($(MSL_PGO_PHASE),)
+include $(ROOT)/tools/build/profile.mk
+endif
+NATIVE_FLAGS_SIGNATURE := $(NATIVE_CPPFLAGS)|$(NATIVE_BASE_CFLAGS)|$(NATIVE_LINK_FLAGS)|$(NATIVE_RELEASE_PROFILE)|$(NATIVE_SUBSYSTEM_PROFILE)|$(MSL_NATIVE_TRIG_FLAGS)|$(MSL_GAME_TRIG_OBJS)|$(NATIVE_RELEASE_OPT_OBJS)
 
 .PHONY: ppc-layout ppc-layout-check all bootstrap extract ppc native python-library native-release native-release-benchmark runtime-census large-batch-smoke benchmark-prepare benchmark-native subsystem-profile benchmark-9950x3d-vcache-256 benchmark-9950x3d-vcache-512 benchmark-9950x3d-frequency-256 benchmark-9950x3d-frequency-512 wasm wasm-smoke viewer-build viewer viewer-smoke viewer-production-smoke viewer-schema viewer-schema-check lifecycle-benchmark source-check validator validation-suite validation-supported-domain validation-release-supported-domain clean toolchain data-check ppc-smoke native-smoke test test-full format-check slpz-convert FORCE
 
 all: native python-library
+
+# Keep identical object names between training and use. Isolate the counters
+# per invocation to avoid stale or accumulated profiles.
+MSL_PGO_BUILD = $(BUILD_ROOT)/$@
+.PHONY: native-pgo python-pgo
+native-pgo python-pgo: strict-release-flags data-check
+	@test "$(UNAME_S)-$(HOST_TARGET_ARCH)" = Linux-x86_64 && \
+		test "$$($(HOST_CC) -dumpfullversion)" = 13.3.0 || \
+		{ echo "Profile builds require Linux x86-64 and GCC 13.3.0" >&2; exit 2; }
+	@mkdir -p "$(MSL_PGO_BUILD)"
+	+@set -eu; profile=$$(mktemp -d "$(MSL_PGO_BUILD)/counts.XXXXXXXX"); \
+		trap 'rm -rf "$$profile"' EXIT; \
+		for phase in generate use; do \
+			$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" msl-profile-$$phase \
+				NATIVE_BUILD="$(MSL_PGO_BUILD)" PYTHON_BUILD="$(MSL_PGO_BUILD)/shared" \
+				MSL_PGO_DIR="$$profile" MSL_PGO_PHASE=$$phase MSL_PGO_TARGET=$@ \
+				NATIVE_RELEASE_PROFILE=1; \
+		done
 
 bootstrap:
 	@test -n "$(ISO)" || (echo "Usage: make bootstrap ISO=/path/to/SSBM.iso" >&2; exit 2)
@@ -507,20 +515,20 @@ viewer:
 
 FORCE:
 
-$(NATIVE_FLAGS_STAMP): FORCE
+$(NATIVE_FLAGS_STAMP) $(PYTHON_BUILD)/compile-flags.stamp: FORCE
 	@mkdir -p "$(@D)"
 	@printf '%s\n' '$(NATIVE_FLAGS_SIGNATURE)' > "$@.tmp"
 	@cmp -s "$@.tmp" "$@" && rm "$@.tmp" || mv "$@.tmp" "$@"
 
 $(NATIVE_COMPILE_OBJS): $(NATIVE_FLAGS_STAMP)
 
-$(PPC_BUILD)/replay-arithmetic.stamp $(PYTHON_BUILD)/replay-arithmetic.stamp $(WASM_BUILD)/replay-arithmetic.stamp: FORCE
+$(PPC_BUILD)/replay-arithmetic.stamp $(WASM_BUILD)/replay-arithmetic.stamp: FORCE
 	@mkdir -p "$(@D)"
 	@printf '%s\n' '$(MSL_REPLAY_ARITHMETIC)' > "$@.tmp"
 	@cmp -s "$@.tmp" "$@" && rm "$@.tmp" || mv "$@.tmp" "$@"
 
 $(PPC_OBJS) $(PPC_SMOKE_OBJS): $(PPC_BUILD)/replay-arithmetic.stamp
-$(PYTHON_CORE_OBJS): $(PYTHON_BUILD)/replay-arithmetic.stamp
+$(PYTHON_CORE_OBJS): $(PYTHON_BUILD)/compile-flags.stamp
 $(WASM_CORE_OBJS): $(WASM_BUILD)/replay-arithmetic.stamp
 
 $(VIEWER_SCHEMA_TOOL): $(ROOT)/tools/viewer/schema.c $(CORE)/runtime/wire.h
