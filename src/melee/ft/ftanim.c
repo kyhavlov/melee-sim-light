@@ -184,11 +184,27 @@ static void scale_inline(float scale, Vec3* sp38)
     sp38->z *= f1;
 }
 
+static void msl_extract_translation(Fighter* fp, HSD_JObj* jobj)
+{
+    Vec3 zero = { 0 };
+    float scale;
+
+    fp->x698 = fp->x68C_transNPos;
+    HSD_JObjGetTranslation(jobj, &fp->x68C_transNPos);
+    scale = Fighter_AnimFlag(fp, 6) ? fp->co_attrs.model_scaling
+                                    : ftCommon_GetModelScale(fp);
+    fp->x68C_transNPos.x *= scale;
+    fp->x68C_transNPos.y *= scale;
+    fp->x68C_transNPos.z *= scale;
+    fp->x6B0 = fp->x6A4_transNOffset;
+    lbVector_Diff(&fp->x68C_transNPos, &fp->x698, &fp->x6A4_transNOffset);
+    HSD_JObjSetTranslate(jobj, &zero);
+}
+
 void ftAnim_8006E054(Fighter* fp, HSD_JObj* jobj, HSD_JObj* arg2,
                      HSD_JObj* arg3)
 {
     Vec3 sp5C;
-    Vec3 sp50;
     Vec3 sp44;
     Vec3 sp38;
     Vec3 sp2C;
@@ -202,25 +218,8 @@ void ftAnim_8006E054(Fighter* fp, HSD_JObj* jobj, HSD_JObj* arg2,
     while (jobj != NULL) {
         if (jobj == arg2) {
             if (jobj != NULL) {
-                sp50.x = sp50.y = sp50.z = 0.0F;
                 HSD_JObjAnim(jobj);
-                fp->x698 = fp->x68C_transNPos;
-                HSD_JObjGetTranslation(jobj, &fp->x68C_transNPos);
-                if (!Fighter_AnimFlag(fp, 6)) {
-                    float temp_f1 = ftCommon_GetModelScale(fp);
-                    fp->x68C_transNPos.x *= temp_f1;
-                    fp->x68C_transNPos.y *= temp_f1;
-                    fp->x68C_transNPos.z *= temp_f1;
-                } else {
-                    float temp_f1_2 = fp->co_attrs.model_scaling;
-                    fp->x68C_transNPos.x *= temp_f1_2;
-                    fp->x68C_transNPos.y *= temp_f1_2;
-                    fp->x68C_transNPos.z *= temp_f1_2;
-                }
-                fp->x6B0 = fp->x6A4_transNOffset;
-                lbVector_Diff(&fp->x68C_transNPos, &fp->x698,
-                              &fp->x6A4_transNOffset);
-                HSD_JObjSetTranslate(jobj, &sp50);
+                msl_extract_translation(fp, jobj);
             }
         } else if (Fighter_AnimFlag(fp, 5) && jobj == arg3) {
             if (jobj != NULL) {
@@ -365,6 +364,30 @@ void ftAnim_8006E7B8(Fighter* fp, Fighter_Part part)
 #endif
 }
 
+// ftAnim_8006E054 extracts TransN before visiting the remaining joints.
+// A compiled body samples independent local channels with no constraints
+// or end events, so extraction can follow the shared tick. Keep the tree
+// walk for two-bone motion and the extra translation correction.
+static inline bool msl_advance_body(Fighter* fp, HSD_JObj* root, bool blend)
+{
+#ifdef MSL_NATIVE_POSE
+    if (Fighter_AnimFlag(fp, 0)) {
+        FighterBone* part;
+        HSD_JObj* trans;
+
+        if (Fighter_AnimFlag(fp, 5) || fp->x2221_b2)
+            return false;
+        part = &fp->parts[ftParts_GetBoneIndex(fp, FtPart_TransN)];
+        trans = blend ? part->x4_jobj2 : part->joint;
+        if (!trans || trans->parent != root || !msl_pose_tick_body(root, blend))
+            return false;
+        msl_extract_translation(fp, trans);
+        return true;
+    }
+#endif
+    return msl_pose_tick_body(root, blend);
+}
+
 void ftAnim_8006E9B4(Fighter_GObj* gobj)
 {
     Fighter* fp;
@@ -382,9 +405,9 @@ void ftAnim_8006E9B4(Fighter_GObj* gobj)
 
     jobj = GET_JOBJ(gobj);
     if (fp->x8A4_animBlendFrames == 0.0F) {
-        bool advanced = !Fighter_AnimFlag(fp, 0) && fp->kind != FTKIND_KIRBY &&
+        bool advanced = fp->kind != FTKIND_KIRBY &&
                         fp->parts[FtPart_TopN].joint == jobj &&
-                        msl_pose_tick_body(jobj, false);
+                        msl_advance_body(fp, jobj, false);
         if (!advanced) {
             HSD_JObjClearFlagsAll(jobj, JOBJ_USE_QUATERNION);
             if (Fighter_AnimFlag(fp, 0)) {
@@ -411,14 +434,15 @@ void ftAnim_8006E9B4(Fighter_GObj* gobj)
             blend_t_inv = 1.0F - blend_t;
         }
         ftAnim_8006E7B8(fp, FtPart_TopN);
-        if (Fighter_AnimFlag(fp, 0)) {
-            ftAnim_8006E054(
-                fp, anim_jobj,
-                fp->parts[ftParts_GetBoneIndex(fp, FtPart_TransN)].x4_jobj2,
-                fp->parts[ftParts_GetBoneIndex(fp, 0x35)].joint);
-        } else {
-            if (!msl_pose_tick_body(anim_jobj, true))
+        if (!msl_advance_body(fp, anim_jobj, true)) {
+            if (Fighter_AnimFlag(fp, 0)) {
+                ftAnim_8006E054(
+                    fp, anim_jobj,
+                    fp->parts[ftParts_GetBoneIndex(fp, FtPart_TransN)].x4_jobj2,
+                    fp->parts[ftParts_GetBoneIndex(fp, 0x35)].joint);
+            } else {
                 HSD_JObjAnimAll(anim_jobj);
+            }
         }
         if (blend_t_inv) {
             ftAnim_8006FE9C(fp, FtPart_TransN, blend_t, blend_t_inv);
@@ -515,8 +539,7 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
                         AOBJ_ARG_AF, anim_rate);
     }
 #ifdef MSL_NATIVE_POSE
-    if (!Fighter_AnimFlag(fp, 0) && fp->kind != FTKIND_KIRBY &&
-        anim_rate == 1.0F) {
+    if (fp->kind != FTKIND_KIRBY && anim_rate == 1.0F) {
         msl_pose_compile_body(anim_blend_frames == 0 ? root_jobj : anim_jobj);
     }
 #endif
