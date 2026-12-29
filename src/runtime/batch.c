@@ -327,7 +327,7 @@ MslCoreResult msl_core_batch_set_max_frame(
     return MSL_CORE_OK;
 }
 
-static inline int msl_step_running_match(MslCoreMatch* match,
+static inline int msl_step_running_match(bool first, MslCoreMatch* match,
                                          const MslCoreInput* input)
 {
     static const MslCoreStageEvents no_stage_events = { 0 };
@@ -338,7 +338,8 @@ static inline int msl_step_running_match(MslCoreMatch* match,
     {
         return 0;
     }
-    return msl_core_match_step(match, input, match->random_seed, &no_stage_events);
+    return msl_core_match_step_contiguous(first, match, input,
+                                          match->random_seed, &no_stage_events);
 }
 
 MslCoreResult msl_core_batch_step_window(
@@ -367,11 +368,17 @@ MslCoreResult msl_core_batch_step_window(
         for (uint32_t t = 0; t < frame_count; ++t) {
             size_t row = (size_t) t * batch->match_count + i;
             MslCoreInput input;
+            if (t + 1 < frame_count) {
+                size_t next = row + batch->match_count;
+                for (size_t j = 0; j < sizeof(*observations); j += 64)
+                    __builtin_prefetch((char*)&observations[next] + j, 1, 3);
+                __builtin_prefetch(&terminals[next], 1, 3);
+                __builtin_prefetch(&inputs[next], 0, 3);
+            }
             msl_core_translate_input(&input, &inputs[row]);
-            if (msl_step_running_match(match, &input) != 0 ||
+            if (msl_step_running_match(t == 0, match, &input) != 0 ||
                 msl_core_match_write_observation(match, viewpoints[i],
-                                                 &observations[row]) != 0)
-            {
+                                                 &observations[row]) != 0) {
                 return MSL_CORE_INVALID_STATE;
             }
             msl_core_match_write_terminal(match, -1, &terminals[row]);
@@ -406,9 +413,9 @@ MslCoreResult msl_core_batch_step_matches(
     // refs/melee/src/sysdolphin/baselib/gobj.c::HSD_GObj_80390CFC
     for (i = 0; i < batch->match_count; ++i) {
         if (selected(match_mask, mask_stride, i)) {
-            if (msl_step_running_match(&batch->matches[i],
-                                       row_const(inputs, input_stride, i)) != 0)
-            {
+            if (msl_step_running_match(true, &batch->matches[i],
+                                       row_const(inputs, input_stride, i)) !=
+                0) {
                 return MSL_CORE_INVALID_STATE;
             }
         }

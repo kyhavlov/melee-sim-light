@@ -2434,10 +2434,9 @@ static void bind_scheduler_owners(MslCoreMatch* match)
     }
 }
 
-int msl_core_match_step_prepare(MslCoreMatch* match,
-                                const MslCoreInput* input,
-                                uint32_t frame_seed,
-                                const MslCoreStageEvents* stage_events)
+static int msl_prepare_window(bool first, MslCoreMatch* match,
+                              const MslCoreInput* input, uint32_t frame_seed,
+                              const MslCoreStageEvents* stage_events)
 {
     int i;
 
@@ -2445,7 +2444,8 @@ int msl_core_match_step_prepare(MslCoreMatch* match,
         fprintf(stderr, "Melee core scalar step received a null owner\n");
         return -1;
     }
-    bind_step_owners(match);
+    if (first)
+        bind_step_owners(match);
     msl_slippi_stage_events_begin(stage_events);
 
     // Slippi's pre-frame row owns the RNG value used by replay playback.
@@ -2504,6 +2504,13 @@ int msl_core_match_step_prepare(MslCoreMatch* match,
         msl_core_apply_team_stock_steal();
     }
     return 0;
+}
+
+int msl_core_match_step_prepare(MslCoreMatch* match, const MslCoreInput* input,
+                                uint32_t frame_seed,
+                                const MslCoreStageEvents* stage_events)
+{
+    return msl_prepare_window(true, match, input, frame_seed, stage_events);
 }
 
 void msl_core_match_scheduler_begin(MslCoreMatch* match)
@@ -2701,12 +2708,20 @@ int msl_core_match_step(MslCoreMatch* match, const MslCoreInput* input,
                         uint32_t frame_seed,
                         const MslCoreStageEvents* stage_events)
 {
+    return msl_core_match_step_contiguous(true, match, input, frame_seed,
+                                          stage_events);
+}
+
+int msl_core_match_step_contiguous(bool first, MslCoreMatch* match,
+                                   const MslCoreInput* input,
+                                   uint32_t frame_seed,
+                                   const MslCoreStageEvents* stage_events)
+{
 #ifdef MSL_SUBSYSTEM_PROFILE
     uint64_t started = msl_profile_cycles();
 #endif
-    if (msl_core_match_step_prepare(match, input, frame_seed, stage_events) !=
-        0)
-    {
+    if (msl_prepare_window(first, match, input, frame_seed, stage_events) !=
+        0) {
         return -1;
     }
 #ifdef MSL_SUBSYSTEM_PROFILE

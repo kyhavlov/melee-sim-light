@@ -133,6 +133,12 @@ int msl_core_match_reset(MslCoreMatch* match, const MslCoreGameData* game_data,
                          const MslCoreMatchConfig* config,
                          const MslCoreInput* previous_input);
 void msl_core_match_destroy(MslCoreMatch* match);
+// Only pass first=false while stepping one lane without switching the
+// thread's bound match. Every new public call rebinds its first frame.
+int msl_core_match_step_contiguous(bool first, MslCoreMatch* match,
+                                   const MslCoreInput* input,
+                                   uint32_t frame_seed,
+                                   const MslCoreStageEvents* stage_events);
 int msl_core_match_step(MslCoreMatch* match, const MslCoreInput* input,
                         uint32_t frame_seed,
                         const MslCoreStageEvents* stage_events);

@@ -239,6 +239,73 @@ void msl_hsd_gobj_run_procs_invoke(void)
     HSD_GObj_804D7838 = NULL;
 }
 
+#include <melee/ft/fighter.h>
+
+// Keep one dynamic list and the same mutation points. Each priority now
+// has its own branch history. Never infer a function from the priority.
+static inline __attribute__((always_inline)) void
+msl_run_priority(HSD_GObjContext* context, u64 proc_link_mask, int priority,
+                 HSD_GObjEvent common)
+{
+    HSD_GObjProc* proc;
+    context->current_proc_priority = priority;
+    proc = context->proc_heads[priority];
+    while (proc != NULL) {
+        HSD_GObj* gobj;
+        context->next_proc = proc->next;
+        if (proc->flags_3 == context->proc_epoch) {
+            proc = context->next_proc;
+            continue;
+        }
+        proc->flags_3 = context->proc_epoch;
+        gobj = proc->gobj;
+        if (!(proc_link_mask & (1LL << gobj->p_link)) && !(proc->flags_1) &&
+            !(proc->flags_2)) {
+            context->current_proc_gobj = gobj;
+            context->current_proc = proc;
+#ifdef MSL_SUBSYSTEM_PROFILE
+            {
+                uint64_t started = msl_profile_cycles();
+                if (common && proc->on_invoke == common) {
+                    common(gobj);
+                } else {
+                    proc->on_invoke(gobj);
+                }
+                msl_profile_add_owner((uintptr_t)proc->on_invoke,
+                                      msl_profile_cycles() - started);
+            }
+#else
+            if (common && proc->on_invoke == common) {
+                common(gobj);
+            } else {
+                proc->on_invoke(gobj);
+            }
+#endif
+            context->next_proc = proc->next;
+            if (__builtin_expect(context->pending.flags != 0, 0)) {
+                context->pending.b0 = 1;
+                if (context->pending.b1) {
+                    HSD_GObjPLink_80390228(proc->gobj);
+                } else {
+                    if (context->pending.b3) {
+                        HSD_GObjPLink_8039032C(
+                            context->pending.type, proc->gobj,
+                            context->pending.p_link, context->pending.p_prio,
+                            context->pending.gobj);
+                    }
+                    if (context->pending.b2) {
+                        HSD_GObjProc_8038FE24(proc);
+                    }
+                }
+                context->pending.flags = 0;
+            }
+            context->current_proc_gobj = NULL;
+            context->current_proc = NULL;
+        }
+        proc = context->next_proc;
+    }
+}
+
 __attribute__((hot, optimize("O3"))) void HSD_GObj_80390CFC(void)
 {
     HSD_GObjContext* context = msl_core_gobj_context();
@@ -252,61 +319,39 @@ __attribute__((hot, optimize("O3"))) void HSD_GObj_80390CFC(void)
         context->proc_epoch = 0;
     }
     context->scheduled_proc = NULL;
-    for (priority = 0; priority <= context->init_data.gproc_pri_max;
-         ++priority)
-    {
-        HSD_GObjProc* proc;
-        context->current_proc_priority = priority;
-        proc = context->proc_heads[priority];
-        while (proc != NULL) {
-            HSD_GObj* gobj;
-            context->next_proc = proc->next;
-            if (proc->flags_3 == context->proc_epoch) {
-                proc = context->next_proc;
-                continue;
-            }
-            proc->flags_3 = context->proc_epoch;
-            gobj = proc->gobj;
-            if (!(proc_link_mask & (1LL << gobj->p_link)) &&
-                !(proc->flags_1) && !(proc->flags_2))
-            {
-                context->current_proc_gobj = gobj;
-                context->current_proc = proc;
-#ifdef MSL_SUBSYSTEM_PROFILE
-                {
-                    uint64_t started = msl_profile_cycles();
-                    proc->on_invoke(gobj);
-                    msl_profile_add_owner(
-                        (uintptr_t) proc->on_invoke,
-                        msl_profile_cycles() - started);
-                }
-#else
-                proc->on_invoke(gobj);
-#endif
-                context->next_proc = proc->next;
-                if (context->pending.flags != 0) {
-                    context->pending.b0 = 1;
-                    if (context->pending.b1) {
-                        HSD_GObjPLink_80390228(proc->gobj);
-                    } else {
-                        if (context->pending.b3) {
-                            HSD_GObjPLink_8039032C(
-                                context->pending.type, proc->gobj,
-                                context->pending.p_link,
-                                context->pending.p_prio,
-                                context->pending.gobj);
-                        }
-                        if (context->pending.b2) {
-                            HSD_GObjProc_8038FE24(proc);
-                        }
-                    }
-                    context->pending.flags = 0;
-                }
-                context->current_proc_gobj = NULL;
-                context->current_proc = NULL;
-            }
-            proc = context->next_proc;
-        }
+#define MSL_PRIORITY(n, fn)                                                    \
+    do {                                                                       \
+        if ((n) > context->init_data.gproc_pri_max)                            \
+            return;                                                            \
+        msl_run_priority(context, proc_link_mask, (n), (fn));                  \
+    } while (0)
+    MSL_PRIORITY(0, Fighter_8006A1BC);
+    MSL_PRIORITY(1, Fighter_8006A360);
+    MSL_PRIORITY(2, Fighter_8006ABA0);
+    MSL_PRIORITY(3, Fighter_Spaghetti_8006AD10);
+    MSL_PRIORITY(4, Fighter_procUpdate);
+    MSL_PRIORITY(5, NULL);
+    MSL_PRIORITY(6, Fighter_procMap);
+    MSL_PRIORITY(7, Fighter_8006C5F4);
+    MSL_PRIORITY(8, Fighter_CallAcessoryCallbacks_8006C624);
+    MSL_PRIORITY(9, Fighter_8006C80C);
+    MSL_PRIORITY(10, NULL);
+    MSL_PRIORITY(11, NULL);
+    MSL_PRIORITY(12, Fighter_UnkProcessGrab_8006CA5C);
+    MSL_PRIORITY(13, Fighter_8006CB94);
+    MSL_PRIORITY(14, Fighter_ProcessHit_8006D1EC);
+    MSL_PRIORITY(15, NULL);
+    MSL_PRIORITY(16, Fighter_8006D9AC);
+    MSL_PRIORITY(17, NULL);
+    MSL_PRIORITY(18, Fighter_UnkCallCameraCallback_8006D9EC);
+    MSL_PRIORITY(19, NULL);
+    MSL_PRIORITY(20, NULL);
+    MSL_PRIORITY(21, NULL);
+    MSL_PRIORITY(22, Fighter_8006DA4C);
+#undef MSL_PRIORITY
+    for (priority = 23; priority <= context->init_data.gproc_pri_max;
+         ++priority) {
+        msl_run_priority(context, proc_link_mask, priority, NULL);
     }
 }
 #endif
