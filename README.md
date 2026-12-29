@@ -71,6 +71,9 @@ MSL_DATA_DIR=/path/to/data uv run python train.py
 
 ### Python API
 
+`batch_size` counts independent matches. `length` sets how many frames of input
+the buffer holds for each match.
+
 ```python
 import melee_sim as msl
 
@@ -89,20 +92,23 @@ with msl.EnvBatch(batch_size=512, length=128) as env:
         env.step()
     env.reset_cursor()
 
-    fox = msl.neutral_controller((env.length, env.batch_size))
+    fox = msl.neutral_controller((16, env.batch_size))
     fox.buttons.B[0] = True
     fox.main_stick.x[0] = 1.0
-    msl.write_controller(env.controller_action_view, fox, player=0)
+    msl.write_controller(env.controller_action_view[:16], fox, player=0)
 
-    for _ in range(env.length):
-        env.step()
+    # Advance all 512 matches by 16 frames at once.
+    env.step_window(16)
 
     state = env.current_frame[0]
     print(state["frame_id"], state["slots"][0]["pos_x"])
 ```
 
-Controller buffers start neutral. Each `step()` writes the next observation row.
-`reset_cursor()` moves the cursor back to the start of the buffer to reuse it.
+Controller buffers start neutral. `reset_cursor()` rewinds the buffer without
+rewinding the matches.
+
+When inputs are known ahead of time, `step_window(16)` writes the same observations
+as 16 calls to `step()`, with about 40–50% higher throughput in the benchmarks above.
 
 See [Python API operations](API.md#python-api) for configuration, reset, and save/restore calls.
 
@@ -144,6 +150,7 @@ int main(void)
   }
 
   inputs[0].players[0].main_x = 80;
+  // For N known frames, use msl_batch_step_window with N * BATCH_SIZE rows per buffer.
   result = msl_batch_step(sim, inputs, observations, terminals);
   if (result != MSL_OK) {
     fprintf(stderr, "%s\n", msl_result_string(result));
