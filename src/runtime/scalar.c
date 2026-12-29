@@ -1005,9 +1005,9 @@ int msl_core_match_storage_init(MslCoreMatch* match)
 }
 
 int msl_core_match_storage_bind(MslCoreMatch* match, uint8_t* arena,
-                                size_t capacity)
+                                size_t capacity, MslMatchScratch* scratch)
 {
-    if (match == NULL || arena == NULL ||
+    if (match == NULL || arena == NULL || scratch == NULL ||
         capacity < msl_memory_match_capacity() || match->memory.arena != NULL)
     {
         return -1;
@@ -1015,7 +1015,7 @@ int msl_core_match_storage_bind(MslCoreMatch* match, uint8_t* arena,
     // Batch storage is zero-filled by its enclosing allocation. Bind only the
     // compact memory context here so creating a large uninitialized batch does
     // not first-touch every cold byte in every Match value.
-    msl_memory_context_bind_match(&match->memory, arena, capacity);
+    msl_memory_context_bind_match(&match->memory, arena, capacity, scratch);
     return 0;
 }
 
@@ -1023,21 +1023,17 @@ int msl_core_match_reset(MslCoreMatch* match, const MslCoreGameData* game_data,
                          const MslCoreMatchConfig* config,
                          const MslCoreInput* previous_input)
 {
-    uint8_t* arena;
-    size_t capacity;
-    uint8_t arena_owned;
+    MslMemoryContext memory;
 
     if (match == NULL || game_data == NULL || config == NULL ||
         previous_input == NULL || match->memory.arena == NULL)
     {
         return -1;
     }
-    arena = match->memory.arena;
-    capacity = match->memory.capacity;
-    arena_owned = match->memory.arena_owned;
+    memory = match->memory;
     memset(match, 0, sizeof(*match));
-    msl_memory_context_reuse_match(&match->memory, arena, capacity,
-                                   arena_owned);
+    match->memory = memory;
+    msl_memory_context_reset(&match->memory);
     return match_construct(match, game_data, config, previous_input);
 }
 

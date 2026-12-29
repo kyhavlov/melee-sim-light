@@ -332,6 +332,15 @@ ifneq ($(MSL_EXTENSION_DIR),)
 NATIVE_CPPFLAGS += -DMSL_WITH_EXTENSION -I$(MSL_EXTENSION_DIR)
 endif
 PYTHON_CPPFLAGS := $(NATIVE_CPPFLAGS) -DMSL_CORE_SHARED
+# Opt in only when the process can reserve static TLS for this library.
+# General-purpose wheels must remain loadable after other native modules.
+ifeq ($(MSL_STATIC_TLS),1)
+ifneq ($(UNAME_S)-$(HOST_TARGET_ARCH),Linux-x86_64)
+$(error MSL_STATIC_TLS requires Linux x86-64)
+endif
+PYTHON_CPPFLAGS += -ftls-model=initial-exec
+SHARED_LIB_LINK_FLAGS += -ftls-model=initial-exec
+endif
 WASM_CPPFLAGS := $(CPPFLAGS) -I$(WASM_GENERATED_DIR) \
 	-DMSL_CORE_NATIVE -DMSL_CORE_WASM
 CFLAGS := \
@@ -538,6 +547,7 @@ viewer:
 
 FORCE:
 
+$(PYTHON_BUILD)/compile-flags.stamp: NATIVE_FLAGS_SIGNATURE += |static-tls=$(MSL_STATIC_TLS)
 $(NATIVE_FLAGS_STAMP) $(PYTHON_BUILD)/compile-flags.stamp: FORCE
 	@mkdir -p "$(@D)"
 	@printf '%s\n' '$(NATIVE_FLAGS_SIGNATURE)' > "$@.tmp"
@@ -864,6 +874,7 @@ $(eval $(call link_native_smoke,$(NATIVE_BUILD)/pool-chaos-soak,$(NATIVE_OBJ_DIR
 $(eval $(call link_native_smoke,$(NATIVE_WASM_PARITY),$(NATIVE_OBJ_DIR)/tests/melee_core/wasm_parity.o))
 $(eval $(call link_native_smoke,$(NATIVE_LIFECYCLE_BENCH),$(NATIVE_OBJ_DIR)/tests/melee_core/lifecycle_bench.o))
 $(eval $(call link_native_smoke,$(NATIVE_REPLAY_BENCH),$(NATIVE_REPLAY_BENCH_OBJ)))
+$(NATIVE_REPLAY_BENCH): LDLIBS += -ldl
 
 $(NATIVE_RUNTIME_CENSUS): $(NATIVE_CORE_OBJS) $(NATIVE_RUNTIME_CENSUS_OBJ)
 	@mkdir -p "$(@D)"

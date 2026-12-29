@@ -4,6 +4,7 @@
 #include "runtime/benchmark_wire.h"
 #include "runtime/subsystem_profile.h"
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -482,7 +483,30 @@ static uint64_t hash_bytes(uint64_t hash, const void* data, size_t size) {
 // batches on identical time-major inputs and check every published byte
 // outside the timer. Alternate which batch runs first on each window.
 static int msl_public_benchmark(const char* root, const char* manifest, uint32_t n,
-                                uint32_t frames) {
+                                uint32_t frames, void* library) {
+  // Use the same input and comparison loops for the linked executable and
+  // a late-loaded library. Expand ABI suffixes before stringifying names.
+#define MSL_NAME(symbol) #symbol
+#define MSL_BIND(local, symbol)                                                 \
+  __typeof__(&symbol) local = library ? dlsym(library, MSL_NAME(symbol)) : &symbol; \
+  if (!local) {                                                                 \
+    fprintf(stderr, "missing simulator symbol %s\n", MSL_NAME(symbol));         \
+    return 2;                                                                   \
+  }
+  MSL_BIND(version, msl_abi_version)
+  if (version() != MSL_ABI_VERSION) {
+    fprintf(stderr, "incompatible simulator ABI\n");
+    return 2;
+  }
+  MSL_BIND(default_config, msl_match_config_default)
+  MSL_BIND(create, msl_batch_create)
+  MSL_BIND(reset, msl_batch_reset)
+  MSL_BIND(step, msl_batch_step)
+  MSL_BIND(step_window, msl_batch_step_window)
+  MSL_BIND(destroy, msl_batch_destroy)
+#undef MSL_BIND
+#undef MSL_NAME
+
   enum { warmup = 12, windows = 70 };
   ReplayCase* cases = NULL;
   uint32_t count = 0;
@@ -499,7 +523,7 @@ static int msl_public_benchmark(const char* root, const char* manifest, uint32_t
   if (!inputs || !configs || load_cases(manifest, &cases, &count) || !count) goto done;
   for (uint32_t j = 0; j < n; j++) {
     const MslCoreMatchConfig* source = &cases[(size_t)j * count / n].header->config;
-    MslMatchConfig config = msl_match_config_default();
+    MslMatchConfig config = default_config();
     config.stage = source->stage_id;
     config.num_players = source->num_players;
     config.is_teams = source->is_teams;
@@ -516,8 +540,8 @@ static int msl_public_benchmark(const char* root, const char* manifest, uint32_t
   for (int b = 0; b < 2; b++) {
     obs[b] = calloc(rows, sizeof(**obs));
     end[b] = calloc(rows, sizeof(**end));
-    if (!obs[b] || !end[b] || msl_batch_create(root, n, &batch[b]) ||
-        msl_batch_reset(batch[b], configs, NULL, obs[b]))
+    if (!obs[b] || !end[b] || create(root, n, &batch[b]) ||
+        reset(batch[b], configs, NULL, obs[b]))
       goto done;
   }
   for (int w = 0; w < windows + warmup; w++) {
@@ -536,10 +560,10 @@ static int msl_public_benchmark(const char* root, const char* manifest, uint32_t
       int b = (w & 1) ^ order;
       double start = seconds_now(), cs = cpu_seconds_now();
       if (b) {
-        if (msl_batch_step_window(batch[b], frames, inputs, obs[b], end[b])) goto done;
+        if (step_window(batch[b], frames, inputs, obs[b], end[b])) goto done;
       } else {
         for (uint32_t t = 0; t < frames; t++) {
-          if (msl_batch_step(batch[b], inputs + n * t, obs[b] + n * t, end[b] + n * t)) goto done;
+          if (step(batch[b], inputs + n * t, obs[b] + n * t, end[b] + n * t)) goto done;
         }
       }
       if (w >= warmup) {
@@ -564,7 +588,7 @@ static int msl_public_benchmark(const char* root, const char* manifest, uint32_t
   result = 0;
 done:
   for (int b = 0; b < 2; b++) {
-    if (batch[b]) msl_batch_destroy(batch[b]);
+    if (batch[b]) destroy(batch[b]);
     free(obs[b]);
     free(end[b]);
   }
@@ -602,16 +626,23 @@ int main(int argc, char** argv) {
   moncontrol(0);
 #endif
 
-  if (argc == 6 && strcmp(argv[3], "--public-window") == 0) {
+  if ((argc == 6 || argc == 7) && strcmp(argv[3], "--public-window") == 0) {
     uint32_t frames;
     if (parse_u32(argv[4], &frames) || parse_u32(argv[5], &match_count)) return 2;
-    return msl_public_benchmark(argv[1], argv[2], match_count, frames);
+    void* library = NULL;
+    if (argc == 7 && !(library = dlopen(argv[6], RTLD_NOW | RTLD_LOCAL))) {
+      fprintf(stderr, "%s\n", dlerror());
+      return 2;
+    }
+    result = msl_public_benchmark(argv[1], argv[2], match_count, frames, library);
+    if (library) dlclose(library);
+    return result;
   }
 
   if (argc < 3) {
     fprintf(stderr,
             "usage: %s DATA_ROOT MANIFEST [--matches N] [--match-frames N] "
-            "[--resident-matches N] [--warmup-ticks N] or --public-window FRAMES MATCHES\n",
+            "[--resident-matches N] [--warmup-ticks N] or --public-window FRAMES MATCHES [LIBRARY]\n",
             argv[0]);
     return 2;
   }

@@ -163,10 +163,12 @@ MslCoreResult msl_core_batch_create(
     }
     batch->reset_index = calloc(batch->reset_index_capacity,
                                 sizeof(*batch->reset_index));
+    batch->scratch = calloc(1, sizeof(*batch->scratch));
     batch->match_arenas = msl_memory_map_match_arenas(match_count);
     if (batch->matches == NULL || batch->initialized == NULL ||
         batch->checkpoint_generations == NULL ||
-        batch->reset_index == NULL || batch->match_arenas == NULL)
+        batch->reset_index == NULL || batch->match_arenas == NULL ||
+        batch->scratch == NULL)
     {
         msl_core_batch_destroy(batch);
         return MSL_CORE_OUT_OF_MEMORY;
@@ -176,7 +178,7 @@ MslCoreResult msl_core_batch_create(
         if (msl_core_match_storage_bind(
                 &batch->matches[i],
                 batch->match_arenas + (size_t) i * match_capacity,
-                match_capacity) != 0)
+                match_capacity, batch->scratch) != 0)
         {
             msl_core_batch_destroy(batch);
             return MSL_CORE_OUT_OF_MEMORY;
@@ -209,6 +211,7 @@ void msl_core_batch_destroy(MslCoreBatch* batch)
         }
     }
     msl_memory_unmap_match_arenas(batch->match_arenas, batch->match_count);
+    free(batch->scratch);
     free(batch->reset_index);
     free(batch->checkpoint_generations);
     free(batch->initialized);
@@ -876,6 +879,7 @@ MslCoreResult msl_core_batch_rollback(
     msl_checkpoint_copy_pages(match->memory.arena, saved_match + sizeof(*match),
                               match->memory.capacity, pages, page_count, NULL);
     memcpy(match, saved_match, sizeof(*match));
+    match->memory.scratch = batch->scratch;
     msl_core_bind_match(match);
     return MSL_CORE_OK;
 }

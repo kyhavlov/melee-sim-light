@@ -8,7 +8,6 @@
 #include <string.h>
 #include <baselib/class.h>
 
-static _Thread_local MslRelocRegistry build_registry;
 static _Thread_local MslCoreMatch* build_match;
 
 enum {
@@ -131,9 +130,10 @@ void msl_reloc_begin_match(MslCoreMatch* match)
     if (match == NULL) {
         abort();
     }
+    MslRelocRegistry* registry = &match->memory.scratch->registry;
     build_match = match;
-    build_registry.count = 0;
-    memset(build_registry.index, 0, sizeof(build_registry.index));
+    registry->count = 0;
+    memset(registry->index, 0, sizeof(registry->index));
     match->relocation_records_offset = 0;
     match->relocation_index_offset = 0;
     match->relocation_count = 0;
@@ -153,12 +153,15 @@ int msl_reloc_seal_match(MslCoreMatch* match)
     uint32_t index_capacity = 1;
     uint32_t i;
 
-    if (match == NULL || build_match != match || build_registry.count == 0 ||
-        build_registry.count >= UINT16_MAX)
+    if (match == NULL || build_match != match) {
+        return -1;
+    }
+    const MslRelocRegistry* registry = &match->memory.scratch->registry;
+    if (registry->count == 0 || registry->count >= UINT16_MAX)
     {
         return -1;
     }
-    record_capacity = build_registry.count + MSL_RELOC_RUNTIME_RECORD_RESERVE;
+    record_capacity = registry->count + MSL_RELOC_RUNTIME_RECORD_RESERVE;
     if (record_capacity > MSL_RELOC_OBJECT_CAPACITY) {
         record_capacity = MSL_RELOC_OBJECT_CAPACITY;
     }
@@ -176,14 +179,14 @@ int msl_reloc_seal_match(MslCoreMatch* match)
         (uint32_t) (storage - match->memory.arena);
     match->relocation_index_offset =
         match->relocation_records_offset + (uint32_t) record_bytes;
-    match->relocation_count = build_registry.count;
+    match->relocation_count = registry->count;
     match->relocation_record_capacity = record_capacity;
     match->relocation_index_capacity = index_capacity;
     records = (MslRelocRecord*) storage;
     index = (uint16_t*) (storage + record_bytes);
 
-    for (i = 0; i < build_registry.count; ++i) {
-        const MslRelocObject* source = &build_registry.objects[i];
+    for (i = 0; i < registry->count; ++i) {
+        const MslRelocObject* source = &registry->objects[i];
         uint16_t* slot;
         if (source->type >= UINT8_MAX || source->flags >= UINT8_MAX ||
             source->count >= UINT16_MAX)
@@ -251,7 +254,7 @@ void msl_reloc_register(void* address, MslRelocType type, uint32_t count,
     if (build_match != match) {
         abort();
     }
-    registry = &build_registry;
+    registry = &match->memory.scratch->registry;
     slot = find_index_slot(registry, address);
     if (*slot != 0) {
         MslRelocObject* object = &registry->objects[*slot - 1];

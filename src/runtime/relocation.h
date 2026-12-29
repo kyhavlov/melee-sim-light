@@ -49,7 +49,7 @@ typedef struct MslRelocRegistry {
 // Match construction, a bounded class-piece split reserve, and a compact
 // 16-bit address index. Runtime allocations consume preallocated arena/pool
 // storage; the only permitted new record address is a subobject split from
-// that storage. The large registry above is thread-local construction scratch.
+// that storage. The large registry above is batch construction scratch.
 typedef struct MslRelocRecord {
     uint32_t address;
     uint32_t stride;

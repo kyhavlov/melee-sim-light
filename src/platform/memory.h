@@ -4,9 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef MSL_CORE_NATIVE
 #include "runtime/relocation.h"
-#endif
 
 enum {
     MSL_MEMORY_ALLOCATION_CAPACITY = 8192,
@@ -24,13 +22,20 @@ typedef struct MslMemoryAllocation {
     uint8_t protected;
 } MslMemoryAllocation;
 
+// Only one lane is constructed at a time. Batches share this workspace
+// across lanes, while a standalone match owns its own workspace.
+typedef struct MslMatchScratch {
+    MslMemoryAllocation allocations[MSL_MEMORY_ALLOCATION_CAPACITY];
+    MslRelocRegistry registry;
+} MslMatchScratch;
+
 typedef struct MslMemoryContext {
     uint8_t* arena;
     MslMemoryAllocation* allocations;
     size_t capacity;
     size_t used;
     size_t allocation_count;
-    size_t allocation_capacity;
+    MslMatchScratch* scratch;
     uint8_t owner;
     uint8_t sealed;
     uint8_t arena_owned;
@@ -38,11 +43,8 @@ typedef struct MslMemoryContext {
 
 int msl_memory_context_init(MslMemoryContext* context, MslMemoryOwner owner);
 void msl_memory_context_reset(MslMemoryContext* context);
-void msl_memory_context_reuse_match(MslMemoryContext* context,
-                                    uint8_t* arena, size_t capacity,
-                                    uint8_t arena_owned);
 void msl_memory_context_bind_match(MslMemoryContext* context, uint8_t* arena,
-                                   size_t capacity);
+                                   size_t capacity, MslMatchScratch* scratch);
 void msl_memory_context_destroy(MslMemoryContext* context);
 size_t msl_memory_match_capacity(void);
 void* msl_memory_map_match_arenas(size_t count);

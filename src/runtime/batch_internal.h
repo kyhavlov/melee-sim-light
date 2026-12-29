@@ -18,6 +18,7 @@ struct MslCoreBatch {
     const MslCoreGameData* game_data;
     MslCoreMatch* matches;
     uint8_t* match_arenas;
+    struct MslMatchScratch* scratch;
     uint32_t* reset_index;
     uint8_t* initialized;
     uint32_t match_count;

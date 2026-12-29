@@ -691,6 +691,14 @@ int main(int argc, char** argv)
     {
         goto done;
     }
+    // Reset must use the surviving batch's construction workspace, even
+    // after the source batch and its game data have been destroyed.
+    phase = "reset restored match after source destruction";
+    if (msl_core_batch_reset_matches(other_batch, configs, sizeof(configs[0]),
+                                     NULL, 0) != MSL_CORE_OK)
+    {
+        goto done;
+    }
     result = 0;
 
 done:

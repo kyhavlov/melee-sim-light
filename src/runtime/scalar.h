@@ -135,7 +135,7 @@ int msl_core_match_init(MslCoreMatch* match, const MslCoreGameData* game_data,
                         const MslCoreInput* previous_input);
 int msl_core_match_storage_init(MslCoreMatch* match);
 int msl_core_match_storage_bind(MslCoreMatch* match, uint8_t* arena,
-                                size_t capacity);
+                                size_t capacity, MslMatchScratch* scratch);
 int msl_core_match_reset(MslCoreMatch* match, const MslCoreGameData* game_data,
                          const MslCoreMatchConfig* config,
                          const MslCoreInput* previous_input);

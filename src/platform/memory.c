@@ -42,27 +42,6 @@ enum {
 #endif
 };
 
-// Allocation provenance is needed while a Match graph is constructed, but
-// the sealed bump arena never frees or grows during gameplay. One thread-local
-// construction ledger is therefore reused across sequential Match resets;
-// immutable GameData retains its own initialization ledger.
-static _Thread_local MslMemoryAllocation
-    match_allocations[MSL_MEMORY_ALLOCATION_CAPACITY];
-
-static int bind_allocation_ledger(MslMemoryContext* context,
-                                  MslMemoryOwner owner)
-{
-    context->owner = (uint8_t) owner;
-    context->allocation_capacity = MSL_MEMORY_ALLOCATION_CAPACITY;
-    if (owner == MSL_MEMORY_MATCH) {
-        context->allocations = match_allocations;
-        return 0;
-    }
-    context->allocations = calloc(MSL_MEMORY_ALLOCATION_CAPACITY,
-                                  sizeof(*context->allocations));
-    return context->allocations != NULL ? 0 : -1;
-}
-
 int msl_memory_context_init(MslMemoryContext* context, MslMemoryOwner owner)
 {
     size_t capacity = owner == MSL_MEMORY_GAME_DATA
@@ -73,29 +52,32 @@ int msl_memory_context_init(MslMemoryContext* context, MslMemoryOwner owner)
         return -1;
     }
     memset(context, 0, sizeof(*context));
-    if (bind_allocation_ledger(context, owner) != 0) {
-        return -1;
+    context->owner = owner;
+    if (owner == MSL_MEMORY_MATCH) {
+        context->scratch = calloc(1, sizeof(*context->scratch));
+        if (!context->scratch) {
+            return -1;
+        }
+        context->allocations = context->scratch->allocations;
+    } else {
+        context->allocations = calloc(MSL_MEMORY_ALLOCATION_CAPACITY,
+                                      sizeof(*context->allocations));
+        if (!context->allocations) {
+            return -1;
+        }
     }
 #ifdef MSL_CORE_NATIVE
 #ifdef MSL_CORE_WASM
     context->arena = malloc(capacity);
     if (context->arena == NULL) {
-        if (owner == MSL_MEMORY_GAME_DATA) {
-            free(context->allocations);
-        }
-        context->allocations = NULL;
-        return -1;
+        goto fail;
     }
 #else
     {
         void* mapping = mmap(NULL, capacity, PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (mapping == MAP_FAILED) {
-            if (owner == MSL_MEMORY_GAME_DATA) {
-                free(context->allocations);
-            }
-            context->allocations = NULL;
-            return -1;
+            goto fail;
         }
         context->arena = mapping;
     }
@@ -103,16 +85,20 @@ int msl_memory_context_init(MslMemoryContext* context, MslMemoryOwner owner)
 #else
     context->arena = malloc(capacity);
     if (context->arena == NULL) {
-        if (owner == MSL_MEMORY_GAME_DATA) {
-            free(context->allocations);
-        }
-        context->allocations = NULL;
-        return -1;
+        goto fail;
     }
 #endif
     context->capacity = capacity;
     context->arena_owned = 1;
     return 0;
+
+fail:
+    free(context->scratch);
+    if (owner == MSL_MEMORY_GAME_DATA) {
+        free(context->allocations);
+    }
+    memset(context, 0, sizeof(*context));
+    return -1;
 }
 
 void msl_memory_context_reset(MslMemoryContext* context)
@@ -124,39 +110,27 @@ void msl_memory_context_reset(MslMemoryContext* context)
     context->allocation_count = 0;
     context->sealed = 0;
     if (context->owner == MSL_MEMORY_MATCH) {
-        context->allocations = match_allocations;
-        context->allocation_capacity = MSL_MEMORY_ALLOCATION_CAPACITY;
+        context->allocations = context->scratch->allocations;
     }
 }
 
-void msl_memory_context_reuse_match(MslMemoryContext* context,
-                                    uint8_t* arena, size_t capacity,
-                                    uint8_t arena_owned)
-{
-    memset(context, 0, sizeof(*context));
-    context->arena = arena;
-    context->capacity = capacity;
-    context->owner = MSL_MEMORY_MATCH;
-    context->arena_owned = arena_owned;
-    context->allocations = match_allocations;
-    context->allocation_capacity = MSL_MEMORY_ALLOCATION_CAPACITY;
-}
-
 void msl_memory_context_bind_match(MslMemoryContext* context, uint8_t* arena,
-                                   size_t capacity)
+                                   size_t capacity, MslMatchScratch* scratch)
 {
-    msl_memory_context_reuse_match(context, arena, capacity, 0);
+    *context = (MslMemoryContext) {
+        .arena = arena,
+        .capacity = capacity,
+        .owner = MSL_MEMORY_MATCH,
+        .scratch = scratch,
+        .allocations = scratch->allocations,
+    };
 }
 
 void msl_memory_context_destroy(MslMemoryContext* context)
 {
-    MslMemoryAllocation* allocations;
-    uint8_t owner;
     if (context == NULL) {
         return;
     }
-    allocations = context->allocations;
-    owner = context->owner;
     if (context->arena != NULL && context->arena_owned) {
 #ifdef MSL_CORE_NATIVE
 #ifdef MSL_CORE_WASM
@@ -168,8 +142,11 @@ void msl_memory_context_destroy(MslMemoryContext* context)
         free(context->arena);
 #endif
     }
-    if (owner == MSL_MEMORY_GAME_DATA) {
-        free(allocations);
+    if (context->arena_owned) {
+        free(context->scratch);
+    }
+    if (context->owner == MSL_MEMORY_GAME_DATA) {
+        free(context->allocations);
     }
     memset(context, 0, sizeof(*context));
 }
@@ -271,7 +248,7 @@ void* msl_memory_alloc(MslMemoryContext* context, size_t size)
     aligned_used = (context->used + MSL_MEMORY_ARENA_ALIGNMENT - 1) &
                    ~(size_t) (MSL_MEMORY_ARENA_ALIGNMENT - 1);
     if (context->sealed || context->allocations == NULL ||
-        context->allocation_count == context->allocation_capacity ||
+        context->allocation_count == MSL_MEMORY_ALLOCATION_CAPACITY ||
         size > context->capacity - aligned_used)
     {
         fprintf(stderr,
@@ -279,7 +256,7 @@ void* msl_memory_alloc(MslMemoryContext* context, size_t size)
                 "size=%zu used=%zu capacity=%zu allocations=%zu/%zu\n",
                 context->owner, context->sealed, size, context->used,
                 context->capacity, context->allocation_count,
-                context->allocation_capacity);
+                (size_t) MSL_MEMORY_ALLOCATION_CAPACITY);
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM) && defined(__GLIBC__)
         {
             void* frames[48];
@@ -339,7 +316,6 @@ void msl_memory_finish_initialization(void)
     context->sealed = 1;
     if (context->owner == MSL_MEMORY_MATCH) {
         context->allocations = NULL;
-        context->allocation_capacity = 0;
     }
 }
 

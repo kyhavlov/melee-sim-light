@@ -243,7 +243,7 @@ int main(int argc, char** argv)
                game_data->native_dat.arena_used);
 
     add_region("allocation-ledger", game_data->memory.allocations,
-               game_data->memory.allocation_capacity * sizeof(MslMemoryAllocation));
+               MSL_MEMORY_ALLOCATION_CAPACITY * sizeof(MslMemoryAllocation));
     const MslFighterPosePrograms* pose = &game_data->fighter_pose_programs;
     add_region("pose-programs", pose->programs,
                pose->program_count * sizeof(*pose->programs));

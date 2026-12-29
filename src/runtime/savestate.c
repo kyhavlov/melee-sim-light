@@ -402,7 +402,6 @@ static int relocate_match(MslCoreMatch* match, const RelocBases* bases)
     }
     match->memory.arena = (uint8_t*) bases->destination_match_arena;
     match->memory.allocations = NULL;
-    match->memory.allocation_capacity = 0;
     return 0;
 }
 
@@ -514,12 +513,16 @@ int msl_core_match_save(const MslCoreMatch* match, void* buffer,
         return -1;
     }
 #endif
+    // Reset workspace belongs to the destination batch. Keep the sealed
+    // image's former ledger-capacity slot zero, including in the hash.
+    uint8_t* image = (uint8_t*) buffer + sizeof(header);
+    memcpy(image, match, sizeof(*match));
+    memset(image + offsetof(MslCoreMatch, memory.scratch), 0,
+           sizeof(match->memory.scratch));
     header.artifact_hash =
-        artifact_hash(&header, match, match->memory.arena, match->memory.used);
+        artifact_hash(&header, image, match->memory.arena, match->memory.used);
     memcpy(buffer, &header, sizeof(header));
-    memcpy((uint8_t*) buffer + sizeof(header), match, sizeof(*match));
-    memcpy((uint8_t*) buffer + sizeof(header) + sizeof(*match),
-           match->memory.arena, match->memory.used);
+    memcpy(image + sizeof(*match), match->memory.arena, match->memory.used);
     if (written != NULL) {
         *written = required;
     }
@@ -569,15 +572,30 @@ static int compatible_header(const MslSavestateHeader* header,
                          (size_t) header->arena_used);
 }
 
+// Retain destination ownership even when a malformed image fails relocation.
+static int msl_finish_transfer(MslCoreMatch* match, const RelocBases* bases,
+                               const MslCoreGameData* data,
+                               const MslMemoryContext* storage)
+{
+    int result = relocate_match(match, bases);
+    match->game_data = data;
+    match->memory.arena = storage->arena;
+    match->memory.capacity = storage->capacity;
+    match->memory.arena_owned = storage->arena_owned;
+    match->memory.scratch = storage->scratch;
+    if (result == 0) {
+        msl_core_bind_match(match);
+    }
+    return result;
+}
+
 int msl_core_match_restore(MslCoreMatch* match, const void* buffer,
                            size_t buffer_size)
 {
     MslSavestateHeader header;
     RelocBases bases;
     const MslCoreGameData* game_data;
-    uint8_t* arena;
-    size_t capacity;
-    uint8_t arena_owned;
+    MslMemoryContext storage;
     if (match == NULL || buffer == NULL || buffer_size < sizeof(header)) {
         return -1;
     }
@@ -586,36 +604,24 @@ int msl_core_match_restore(MslCoreMatch* match, const void* buffer,
         return -1;
     }
     game_data = match->game_data;
-    arena = match->memory.arena;
-    capacity = match->memory.capacity;
-    arena_owned = match->memory.arena_owned;
+    storage = match->memory;
     // Capture destination bases before copying the source image. Do not seed
     // destination pointers into that image before relocation: a fresh host
     // allocation may numerically overlap one of the old source ranges and be
     // mistaken for a source pointer. Every pointer visited below must still
     // carry source provenance.
     fill_bases(&bases, &header, match);
-    memcpy(arena, (const uint8_t*) buffer + sizeof(header) + sizeof(*match),
+    memcpy(storage.arena, (const uint8_t*) buffer + sizeof(header) + sizeof(*match),
            header.arena_used);
     memcpy(match, (const uint8_t*) buffer + sizeof(header), sizeof(*match));
-    if (relocate_match(match, &bases) != 0) {
-        return -1;
-    }
-    match->game_data = game_data;
-    match->memory.arena = arena;
-    match->memory.capacity = capacity;
-    match->memory.arena_owned = arena_owned;
-    msl_core_bind_match(match);
-    return 0;
+    return msl_finish_transfer(match, &bases, game_data, &storage);
 }
 
 int msl_core_match_copy(MslCoreMatch* destination, const MslCoreMatch* source)
 {
     RelocBases bases;
     const MslCoreGameData* game_data;
-    uint8_t* arena;
-    size_t capacity;
-    uint8_t arena_owned;
+    MslMemoryContext storage;
     if (destination == NULL || source == NULL ||
         destination->game_data == NULL || source->game_data == NULL ||
         destination->game_data->fingerprint !=
@@ -628,19 +634,9 @@ int msl_core_match_copy(MslCoreMatch* destination, const MslCoreMatch* source)
         return 0;
     }
     game_data = destination->game_data;
-    arena = destination->memory.arena;
-    capacity = destination->memory.capacity;
-    arena_owned = destination->memory.arena_owned;
+    storage = destination->memory;
     fill_copy_bases(&bases, source, destination);
-    memcpy(arena, source->memory.arena, source->memory.used);
+    memcpy(storage.arena, source->memory.arena, source->memory.used);
     memcpy(destination, source, sizeof(*destination));
-    if (relocate_match(destination, &bases) != 0) {
-        return -1;
-    }
-    destination->game_data = game_data;
-    destination->memory.arena = arena;
-    destination->memory.capacity = capacity;
-    destination->memory.arena_owned = arena_owned;
-    msl_core_bind_match(destination);
-    return 0;
+    return msl_finish_transfer(destination, &bases, game_data, &storage);
 }

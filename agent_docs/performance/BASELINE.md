@@ -57,6 +57,44 @@ make -j12 python-pgo
 export MSL_CORE_LIBRARY="$PWD/build/melee_core/python-pgo/shared/libmelee_core.so"
 ```
 
+### Shared library throughput
+
+On Linux x86-64, add `MSL_STATIC_TLS=1` to `python-release` or `python-pgo`
+to use faster access to thread-local state. Test the import in your worker
+process with its usual libraries loaded. If the loader reports insufficient
+static TLS space, rebuild without the option. Use the same binary for saving
+and restoring matches.
+
+Passing the library path after the match count loads it with `dlopen`.
+The benchmark calls its C API directly and checks every output row. On the
+host and workload above, the medians of four alternating runs per build
+at 256 matches were as follows, in match-frames per second.
+
+| Library | 1 frame per call | 16 frames per call |
+| --- | ---: | ---: |
+| Release | 130,843 | 177,669 |
+| Release, static TLS | 141,286 | 196,777 |
+| Profile-guided | 143,851 | 204,010 |
+| Profile-guided, static TLS | 150,287 | 220,032 |
+
+All four builds produced digest `41451cdf6d8e08f5` with the ABI 6 observation.
+
+```sh
+make -j12 native-release-benchmark
+make benchmark-prepare
+for tls in 0 1; do
+  root="$PWD/build/shared-$tls"
+  make -j12 python-release python-pgo BUILD_ROOT="$root" MSL_STATIC_TLS="$tls"
+  for lib in python-release python-pgo/shared; do
+    taskset -c 7 build/melee_core/native-release/replay-bench data/raw \
+      build/melee_core/benchmark/cases.tsv --public-window 16 256 \
+      "$root/$lib/libmelee_core.so"
+  done
+done
+```
+
+### Additional checks
+
 Use `make pose-curve-check` for the direct decoder comparison. Run
 `make native-pgo MSL_REPLAY_ARITHMETIC=1 MSL_PGO_BUILD="$PWD/build/melee_core/pgo-validation"`
 to build a separate replay runner for validation.
