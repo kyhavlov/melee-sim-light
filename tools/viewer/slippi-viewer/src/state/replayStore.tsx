@@ -392,11 +392,12 @@ function getDamageFlyRollRotation(
   const previousState = previousPlayer?.[
     playerState.isNana ? "nanaState" : "state"
   ];
-  if (!previousState) {
-    return 0;
-  }
-  const deltaX = playerState.xPosition - previousState.xPosition;
-  const deltaY = playerState.yPosition - previousState.yPosition;
+  const deltaX = previousState
+    ? playerState.xPosition - previousState.xPosition
+    : playerState.selfInducedAirXSpeed + playerState.attackBasedXSpeed;
+  const deltaY = previousState
+    ? playerState.yPosition - previousState.yPosition
+    : playerState.selfInducedAirYSpeed + playerState.attackBasedYSpeed;
   return (Math.atan2(deltaY, deltaX) * 180) / Math.PI - 90;
 }
 

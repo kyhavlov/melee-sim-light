@@ -63,3 +63,30 @@ make viewer OPEN=0
 with sparse-delta frame, input, and item streams. Live viewer export,
 and downstream users should write this format rather than the renderer's
 internal replay shape.
+
+## Optional video export
+
+`export_video.mjs` renders saved traces through the existing viewer and writes
+silent 1280×720 H.264 MP4s at 60 fps. Each simulation frame is rendered once;
+the opening frame holds for 0.5 seconds and the final frame for one second.
+Use optional `metadata.presentation` fields `label`, `title`, `subtitle` and a
+`facts` dictionary for the information panel.
+
+Requires Node 20+, FFmpeg on `PATH`, the `playwright` Node package, and Chromium.
+Playwright can be installed separately from the viewer build:
+
+```bash
+npm install --prefix "$HOME/.local/share/msl-video-export" playwright
+export NODE_PATH="$HOME/.local/share/msl-video-export/node_modules"
+"$HOME/.local/share/msl-video-export/node_modules/.bin/playwright" install chromium
+
+node tools/viewer/export_video.mjs --output-dir reports/triage/videos \
+  /path/to/first.msltrace.json /path/to/second.msltrace.json
+```
+
+Use `--browser-path /usr/bin/google-chrome` for an existing Chrome installation,
+or `--viewer-root /path/to/built/viewer` for assets outside `build/viewer`.
+The exporter starts and closes its own loopback server and headless browser;
+it does not alter open viewer tabs or rerun the simulator. Existing MP4s are
+rejected before rendering. Each video also receives a poster and a `.video.json`
+record with the source hash, frame count and timing.

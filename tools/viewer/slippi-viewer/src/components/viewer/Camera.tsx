@@ -5,6 +5,8 @@ import { access } from "~/state/accessor";
 export function Camera(props: ParentProps) {
   const [center, setCenter] = createSignal<[number, number] | undefined>();
   const [scale, setScale] = createSignal<number | undefined>();
+  let previousFrames: Frame[] | undefined;
+  let previousFrame: number | undefined;
 
   createEffect(() => {
     const followSpeeds = [0.04, 0.04];
@@ -13,10 +15,19 @@ export function Camera(props: ParentProps) {
 
     const currentFrame: Frame = access("currentFrame");
     if (!currentFrame) return;
-    const focuses = currentFrame.players.filter(Boolean).map((player) => ({
-      x: player.state.xPosition,
-      y: player.state.yPosition,
-    }));
+    const frames: Frame[] = access("frames");
+    const frame: number = access("frame");
+    const snap = frames !== previousFrames || previousFrame === undefined ||
+      frame <= previousFrame || frame - previousFrame > Math.max(1, access("framesPerTick"));
+    previousFrames = frames;
+    previousFrame = frame;
+    const focuses = currentFrame.players
+      .filter((player) => player && player.state.stocksRemaining > 0 && !player.state.isDead)
+      .map((player) => ({
+        x: player.state.xPosition,
+        y: player.state.yPosition,
+      }));
+    if (!focuses.length) return;
     const xs = focuses.map(({ x }) => x);
     const ys = focuses.map(({ y }) => y);
     const xMin = Math.min(...xs) - padding[0];
@@ -31,18 +42,17 @@ export function Camera(props: ParentProps) {
     const scaling = Math.min(640 / xRange, 480 / yRange);
 
     setCenter((oldCenter) => [
-      smooth(oldCenter?.[0] ?? newCenterX, newCenterX, followSpeeds[0]),
-      smooth(oldCenter?.[1] ?? newCenterY, newCenterY, followSpeeds[1]),
+      snap ? newCenterX : smooth(oldCenter?.[0] ?? newCenterX, newCenterX, followSpeeds[0]),
+      snap ? newCenterY : smooth(oldCenter?.[1] ?? newCenterY, newCenterY, followSpeeds[1]),
     ]);
     setScale(
       (oldScaling) =>
-        access("zoom") *
-        smooth(oldScaling ?? 5, scaling, Math.max(...followSpeeds))
+        snap ? scaling : smooth(oldScaling ?? scaling, scaling, Math.max(...followSpeeds))
     );
   });
   const transforms = createMemo(() =>
     [
-      `scale(${scale() ?? 1})`,
+      `scale(${(scale() ?? 1) * access("zoom")})`,
       `translate(${(center()?.[0] ?? 0) * -1}, ${(center()?.[1] ?? 0) * -1})`,
     ].join(" ")
   );
