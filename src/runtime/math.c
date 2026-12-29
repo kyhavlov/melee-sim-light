@@ -34,6 +34,8 @@ float __fmadds(float a, float b, float c)
 #endif
 
 // MetroWerks emits a scalar-single fnmsubs instruction for this intrinsic.
+#undef __fnmsubs
+#undef __fmsubs
 float __fnmsubs(float a, float b, float c)
 {
 #ifdef MSL_CORE_NATIVE
@@ -138,6 +140,10 @@ static float msl_acos_seed(float radicand)
 
 float acosf(float x)
 {
+    if (x == 1.0f)
+        return 0.f;
+    if (x == -1.0f)
+        return (float)M_PI;
     float result = 1.0F - x * x;
     if (result > 0) {
         float guess;

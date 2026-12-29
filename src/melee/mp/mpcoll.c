@@ -22,6 +22,9 @@
 #include "mp/mplib.h"
 
 #include <string.h>
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+#include <immintrin.h>
+#endif
 #include <dolphin/os/OSError.h>
 #include <baselib/debug.h>
 #include <baselib/gobj.h>
@@ -1805,6 +1808,68 @@ static bool mpColl_WallBroadphase(CollData* coll, u32 kind)
 }
 #endif
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+static inline __m128 msl_point_bounds(__m256 points)
+{
+    __m128 a = _mm256_castps256_ps128(points);
+    __m128 b = _mm256_extractf128_ps(points, 1);
+    __m128 lo = _mm_min_ps(a, b);
+    __m128 hi = _mm_max_ps(a, b);
+    hi = _mm_xor_ps(hi, _mm_set1_ps(-0.0f));
+    return _mm_min_ps(_mm_movelh_ps(lo, hi), _mm_movehl_ps(hi, lo));
+}
+#endif
+
+// Combine the two first wall queries while neither has moved the ECB.
+// Each lane is a point in world space. The full box and movement range
+// include the three points of either directional sweep. See
+// mpColl_WallBroadphase for the remap and short-edge rules.
+static inline bool msl_may_touch_wall(const CollData* coll)
+{
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    __m256 prev, cur;
+    double p, q;
+    _Static_assert(sizeof(ftECB) == 8 * sizeof(float), "ECB point layout");
+    memcpy(&prev, &coll->prev_ecb, sizeof(prev));
+    memcpy(&cur, &coll->ecb, sizeof(cur));
+    memcpy(&p, &coll->prev_pos, sizeof(p));
+    memcpy(&q, &coll->cur_pos, sizeof(q));
+    prev = _mm256_add_ps(prev, _mm256_castpd_ps(_mm256_set1_pd(p)));
+    cur = _mm256_add_ps(cur, _mm256_castpd_ps(_mm256_set1_pd(q)));
+
+    if (!mpColl_IsEcbTiny) {
+        // If every endpoint pair differs by more than .011 on X,
+        // none can trigger mpRemap2d's squared length <= .0001 case.
+        __m128 ends = _mm256_castps256_ps128(prev);
+        __m128 sides = _mm256_extractf128_ps(prev, 1);
+        __m128 a = _mm_sub_ps(ends, sides);
+        __m128 b = _mm_sub_ps(ends, _mm_shuffle_ps(sides, sides, 0x4e));
+        __m128 mask = _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff));
+        __m128 dx = _mm_min_ps(_mm_and_ps(a, mask), _mm_and_ps(b, mask));
+        if (_mm_movemask_ps(_mm_cmple_ps(dx, _mm_set1_ps(.011f))) & 5) {
+            return true;
+        }
+    }
+
+    // Reduce points as {min x, min y, -max x, -max y}. The inverse
+    // movement of a point back along the sweep uses the same reduction.
+    __m128 box = msl_point_bounds(cur);
+    __m128 inverse = msl_point_bounds(_mm256_sub_ps(prev, cur));
+    __m128 offset = _mm_min_ps(inverse, _mm_setzero_ps());
+    __m128 sweep = _mm_sub_ps(_mm_add_ps(box, offset), _mm_set1_ps(0.1f));
+    float ext[4];
+    _mm_storeu_ps(ext, sweep);
+    return mpLib_LineBroadphase(ext[0], ext[1], -ext[2], -ext[3],
+                                CollLine_LeftWall, coll->joint_id_skip,
+                                coll->joint_id_only) ||
+           mpLib_LineBroadphase(ext[0], ext[1], -ext[2], -ext[3],
+                                CollLine_RightWall, coll->joint_id_skip,
+                                coll->joint_id_only);
+#else
+    return true;
+#endif
+}
+
 bool mpColl_80044E10_RightWall(CollData* coll)
 {
     int line_id;
@@ -2564,7 +2629,12 @@ bool mpColl_80046904(CollData* coll, u32 flags)
         x_after_collide_left = 0.0F;
         prev_b6 = coll->x34_flags.b6;
         squeeze_flags = 0;
-        check_wall_again = mpColl_80045B74_LeftWall(coll);
+        bool check_walls = msl_may_touch_wall(coll);
+        if (!check_walls) {
+            mpColl_804D648C = 0;
+            mpColl_804D6488 = 0;
+        }
+        check_wall_again = check_walls && mpColl_80045B74_LeftWall(coll);
         if (check_wall_again) {                   // Physics_LeftWallCheckAir
             if (mpColl_80046224_LeftWall(coll)) { // Physics_LeftWallCollideAir
                 left_right_flags |= 1;
@@ -2573,7 +2643,8 @@ bool mpColl_80046904(CollData* coll, u32 flags)
             x_after_collide_left = coll->cur_pos.x;
         }
 
-        if (mpColl_80044E10_RightWall(coll)) { // Physics_RightWallCheckAir
+        if (check_walls &&
+            mpColl_80044E10_RightWall(coll)) { // Physics_RightWallCheckAir
             check_wall_again = true;
             if (mpColl_800454A4_RightWall(
                     coll)) { // Physics_RightWallCollideAir
@@ -4072,7 +4143,12 @@ bool mpColl_8004ACE4(CollData* coll, int flags)
         hit_right = false;
         prev_b6 = coll->x34_flags.b6;
         hit_left = 0;
-        check_wall_again = mpColl_80049778_LeftWall(coll);
+        bool check_walls = msl_may_touch_wall(coll);
+        if (!check_walls) {
+            mpColl_804D648C = 0;
+            mpColl_804D6488 = 0;
+        }
+        check_wall_again = check_walls && mpColl_80049778_LeftWall(coll);
         if (check_wall_again) {
             hit_left = mpColl_80049EAC_LeftWall(coll);
             if (hit_left) {
@@ -4083,7 +4159,7 @@ bool mpColl_8004ACE4(CollData* coll, int flags)
             x_after_left = coll->cur_pos.x;
             coll->x34_flags.b5 = true;
         }
-        if (mpColl_80048AB0_RightWall(coll)) {
+        if (check_walls && mpColl_80048AB0_RightWall(coll)) {
             check_wall_again = true;
             hit_right = mpColl_800491C8_RightWall(coll);
             if (hit_right) {

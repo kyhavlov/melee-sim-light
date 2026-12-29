@@ -467,7 +467,16 @@ void msl_sincosf_many(const f32* xyz, f32* sin_out, f32* cos_out, int count)
 
 void msl_sincosf3(const f32 xyz[3], f32 sin_out[3], f32 cos_out[3])
 {
+#ifdef __AVX512F__
+    __m512 sine, cosine;
+    msl_sincosf_vector(_mm512_maskz_loadu_ps(7, xyz), &sine, &cosine);
+    __m128 a = _mm512_castps512_ps128(sine), b = _mm512_castps512_ps128(cosine);
+    memcpy(sin_out, &a, 12);
+    memcpy(cos_out, &b, 12);
+
+#else
     msl_sincosf_many(xyz, sin_out, cos_out, 3);
+#endif
 }
 #endif
 

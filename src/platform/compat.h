@@ -27,8 +27,13 @@ float msl_dolphin_fnmsubs(float a, float b, float c);
 #else
 float __fmadds(float a, float b, float c);
 #endif
+#ifdef MSL_NATIVE_INLINE_FMADDS
+#define __fmsubs(a, b, c) __builtin_fmaf((a), (b), -(c))
+#define __fnmsubs(a, b, c) (-__builtin_fmaf((a), (b), -(c)))
+#else
 float __fmsubs(float a, float b, float c);
 float __fnmsubs(float a, float b, float c);
+#endif
 
 #if MSL_REPLAY_ARITHMETIC
 // Slippi Jit64 can split double fmadd into rounded multiply/add according
