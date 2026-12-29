@@ -9,7 +9,7 @@ from pathlib import Path
 
 from setuptools import Distribution, find_packages, setup
 from setuptools.command.bdist_wheel import bdist_wheel
-from setuptools.command.build_py import build_py
+from setuptools.command.build_ext import build_ext
 
 
 ROOT = Path(__file__).resolve().parent
@@ -27,9 +27,14 @@ class NativeWheel(bdist_wheel):
         return "py3", "none", platform
 
 
-class BuildPythonApi(build_py):
+class BuildPythonApi(build_ext):
     def run(self) -> None:
-        super().run()
+        # Editable imports resolve to the checkout, outside the temporary
+        # wheel. Build the host library where the checkout loader looks.
+        if self.editable_mode or self.inplace:
+            self.make("python-library")
+            return
+
         package = Path(self.build_lib) / "melee_sim"
         package.mkdir(parents=True, exist_ok=True)
         self.build_library(package, "", "")
@@ -45,16 +50,17 @@ class BuildPythonApi(build_py):
             for level in (3, 4):
                 self.build_library(package, f"_v{level}", f"-march=x86-64-v{level}")
 
-    def build_library(self, package: Path, suffix: str, arch: str) -> None:
-        root = ROOT / "build/melee_core" / ("wheel" + suffix)
+    def make(self, target: str, *options: str) -> None:
         jobs = [] if "MAKEFLAGS" in os.environ else [f"-j{min(8, os.cpu_count() or 1)}"]
         subprocess.run(
-            ["make", "--no-print-directory", *jobs, "python-wheel",
-             f"PY={sys.executable}", f"BUILD_ROOT={root}",
-             f"RELEASE_ARCH_FLAGS={arch}"],
+            ["make", "--no-print-directory", *jobs, target, f"PY={sys.executable}", *options],
             cwd=ROOT,
             check=True,
         )
+
+    def build_library(self, package: Path, suffix: str, arch: str) -> None:
+        root = ROOT / "build/melee_core" / ("wheel" + suffix)
+        self.make("python-wheel", f"BUILD_ROOT={root}", f"RELEASE_ARCH_FLAGS={arch}")
         destination = package / f"libmelee_core{suffix}.so"
         shutil.copy2(root / "python/libmelee_core.so", destination)
         # Keep debug information in the build tree, outside the installed package.
@@ -63,8 +69,7 @@ class BuildPythonApi(build_py):
 
 setup(
     packages=find_packages(include=("melee_sim", "tools", "tools.data")),
-    package_data={"melee_sim": ["libmelee_core*.so", "libmsl_cpu.so"]},
     include_package_data=False,
     distclass=NativeDistribution,
-    cmdclass={"build_py": BuildPythonApi, "bdist_wheel": NativeWheel},
+    cmdclass={"build_ext": BuildPythonApi, "bdist_wheel": NativeWheel},
 )

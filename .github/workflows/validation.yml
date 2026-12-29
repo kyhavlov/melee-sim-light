@@ -36,6 +36,13 @@ jobs:
           cd "$(mktemp -d)"
           python -I -c 'from melee_sim import _native; _native.library()'
           python -I -m melee_sim.extract_data --help
+      - name: Load an editable install outside the checkout
+        env:
+          MAKEFLAGS: -j4
+        run: |
+          python -m pip install --no-deps -e .
+          cd "$(mktemp -d)"
+          python -I -c 'from melee_sim import _native; _native.library()'
       - name: Check replay storage and fixture layout
         run: >-
           python -m pytest -q
