@@ -26,13 +26,13 @@ replay limitations rather than missing gameplay mechanics.
 
 | Build | Matches | 1 frame per call | 16 frames per call |
 | --- | ---: | ---: | ---: |
-| Installed wheel | 256 | 148,809 | 209,892 |
-| Installed wheel | 512 | 136,627 | 193,982 |
-| Local build | 256 | 151,156 | 219,717 |
-| Local build | 512 | 137,509 | 200,799 |
+| Installed wheel | 256 | 150,696 | 209,001 |
+| Installed wheel | 512 | 136,883 | 194,029 |
+| Local build | 256 | 154,386 | 220,727 |
+| Local build | 512 | 140,928 | 204,572 |
 
-Both builds select optimizations automatically. The local build also uses
-profile-guided optimization with extracted game data.
+Both builds select optimizations automatically. On this host, `make python-library`
+also used the extracted game data for profile-guided optimization.
 
 When inputs are known ahead of time, `step_window(16)` writes all 16 frames
 in one call. Both columns include observations and terminal flags.

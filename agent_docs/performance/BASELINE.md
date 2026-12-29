@@ -10,10 +10,10 @@ build used the local CPU and automatic profile-guided optimization.
 
 | Build | Matches | 1 frame per call | 16 frames per call |
 | --- | ---: | ---: | ---: |
-| Installed wheel | 256 | 148,809 | 209,892 |
-| Installed wheel | 512 | 136,627 | 193,982 |
-| Local build | 256 | 151,156 | 219,717 |
-| Local build | 512 | 137,509 | 200,799 |
+| Installed wheel | 256 | 150,696 | 209,001 |
+| Installed wheel | 512 | 136,883 | 194,029 |
+| Local build | 256 | 154,386 | 220,727 |
+| Local build | 512 | 140,928 | 204,572 |
 
 For each batch size, select evenly spaced games from the 528 human input
 tapes. Reset two independent batches to the same public match configurations.
