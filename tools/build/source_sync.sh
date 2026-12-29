@@ -29,7 +29,7 @@ tree_digest() {
     local tree=$1
     (
         cd "$tree"
-        LC_ALL=C find . -type f -print0 | sort -z | xargs -0 "${sha256_tool[@]}" |
+        find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "${sha256_tool[@]}" |
             "${sha256_tool[@]}" | awk '{ print $1 }'
     )
 }

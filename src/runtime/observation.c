@@ -8,6 +8,9 @@
 #include "runtime/item_projection.h"
 #include "runtime/scalar.h"
 
+#include <baselib/aobj.h>
+#include <baselib/jobj.h>
+
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
@@ -15,6 +18,7 @@
 enum {
     MSL_CORE_STAGE_FOUNTAIN_OF_DREAMS = 2,
     MSL_CORE_STAGE_YOSHIS_STORY = 8,
+    MSL_RANDALL_PERIOD = 1200,
 };
 
 static void put_u16(uint8_t* out, size_t offset, uint16_t value)
@@ -389,7 +393,8 @@ static void write_follower_from_compare(const MslCoreCompare* compare,
            sizeof(output->state_flags));
 }
 
-int msl_match_randall_position(const MslCoreMatch* match, float* x, float* y)
+int msl_match_randall_position(const MslCoreMatch* match, float* x, float* y,
+                               uint16_t* phase_offset)
 {
     const MslMpLibState* map = &match->source.mp_lib;
     int i;
@@ -419,6 +424,17 @@ int msl_match_randall_position(const MslCoreMatch* match, float* x, float* y)
                 const Vec2* v1 = &map->vertices[right->v1_idx].pos;
                 *x = (v0->x + v1->x) * 0.5F;
                 *y = (v0->y + v1->y) * 0.5F;
+                if (phase_offset != NULL) {
+                    const HSD_AObj* animation = ground->u.randall.jobj->aobj;
+                    if (animation != NULL) {
+                        // Animation frame zero is the initial match frame.
+                        int phase = (int) animation->curr_frame + match->config.frame_id;
+                        int offset = (phase - match->frame_id % MSL_RANDALL_PERIOD) %
+                                     MSL_RANDALL_PERIOD;
+                        *phase_offset = (uint16_t) ((offset + MSL_RANDALL_PERIOD) %
+                                                    MSL_RANDALL_PERIOD);
+                    }
+                }
                 return 1;
             }
         }
@@ -473,9 +489,12 @@ static void write_stage(const MslCoreMatch* match,
     } else if (match->config.stage_id == MSL_CORE_STAGE_YOSHIS_STORY) {
         float x;
         float y;
-        if (msl_match_randall_position(match, &x, &y)) {
+        uint16_t phase_offset = 0;
+        if (msl_match_randall_position(match, &x, &y, &phase_offset)) {
             out[offsetof(MslCoreObservationStage, randall) +
                 offsetof(MslCoreObservationRandall, exists)] = 1;
+            put_u16(out, offsetof(MslCoreObservationStage, randall) +
+                            offsetof(MslCoreObservationRandall, phase_offset), phase_offset);
             put_f32(out, offsetof(MslCoreObservationStage, randall) +
                             offsetof(MslCoreObservationRandall, x), x);
             put_f32(out, offsetof(MslCoreObservationStage, randall) +
@@ -510,6 +529,14 @@ void msl_core_canonicalize_production_items(
     MslCoreItem items[MSL_CORE_MAX_ITEMS])
 {
     canonicalize_production_items(items, MSL_CORE_MAX_ITEMS);
+}
+
+static void write_match_time(const MslCoreMatch* match, MslCoreObservation* output)
+{
+    int limit = match->rules.max_frame;
+    float elapsed = match->frame_id > 0 ? (float) match->frame_id : 0;
+    put_f32((uint8_t*) output, offsetof(MslCoreObservation, match_time),
+            limit < 0 ? -1.0F : limit == 0 ? 1.0F : fminf(elapsed / limit, 1.0F));
 }
 
 int msl_core_match_write_observation(const MslCoreMatch* match,
@@ -565,6 +592,7 @@ int msl_core_match_write_observation(const MslCoreMatch* match,
     }
     item_count = msl_core_write_items_into_zeroed(match, output->items);
     canonicalize_production_items(output->items, item_count);
+    write_match_time(match, output);
     return 0;
 }
 
@@ -644,6 +672,7 @@ int msl_core_match_write_observation_from_compare(
     memcpy(out + offsetof(MslCoreObservation, items),
            source + offsetof(MslCoreCompare, items), sizeof(compare->items));
     msl_core_canonicalize_production_items(output->items);
+    write_match_time(match, output);
     return 0;
 }
 
@@ -679,7 +708,10 @@ void msl_core_match_write_terminal(const MslCoreMatch* match,
     alive_teams = (uint8_t) __builtin_popcount((unsigned int) team_mask);
     max_reached = (match->rules.max_frame >= 0 && match->frame_id >= match->rules.max_frame) ||
                   (max_frame_id >= 0 && match->frame_id >= max_frame_id);
-    out[offsetof(MslCoreTerminal, done)] = match->rules.ended || max_reached;
+    out[offsetof(MslCoreTerminal, done)] = match->rules.ended || max_reached ||
+        match->rules.truncated;
+    out[offsetof(MslCoreTerminal, truncated)] =
+        match->rules.truncated;
     out[offsetof(MslCoreTerminal, match_ended)] = match->rules.ended != 0;
     out[offsetof(MslCoreTerminal, stockout)] = stockout;
     out[offsetof(MslCoreTerminal, max_frame_reached)] = max_reached;

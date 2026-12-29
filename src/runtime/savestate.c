@@ -22,7 +22,7 @@
 #endif
 
 enum {
-    MSL_SAVESTATE_VERSION = 7,
+    MSL_SAVESTATE_VERSION = 9,
 };
 
 typedef struct MslSavestateHeader {

@@ -39,3 +39,25 @@ def test_window_matches_steps(monkeypatch, action_format):
         with pytest.raises(ValueError):
             window.step_window(0)
         assert window.t == 0
+
+
+def test_masked_window_and_deferred_resets():
+    with msl.EnvBatch(2, length=160) as batched, msl.EnvBatch(2, length=160) as single:
+        for env in (batched, single):
+            env.configure_matches([msl.MatchConfig(max_frame=2), msl.MatchConfig()])
+            env.reset_all()
+        mask = np.ones((160, 2), dtype=bool)
+        mask[:4, 1] = False
+        batched.step_window(16, mask[:16])
+        for row in mask[:16]:
+            single.step(row)
+        for env in (batched, single):
+            env.truncate([1])
+            assert env.terminal_at(15)["truncated"][1]
+        mask[16, 1] = False
+        fresh, _ = batched.step_and_reset_window(144, mask[16:])
+        expected = np.stack([single.step_and_reset(row)[0] for row in mask[16:]])
+        assert fresh[0, 1] and fresh[:, 0].any()
+        np.testing.assert_array_equal(fresh, expected)
+        for field in ("gamestate", "terminal"):
+            np.testing.assert_array_equal(getattr(batched.buffers, field), getattr(single.buffers, field))

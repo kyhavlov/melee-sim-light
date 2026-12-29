@@ -10,7 +10,7 @@ _SIZES = {
     "controller_input": 112,
     "input": 32,
     "match_config": 52,
-    "gamestate": 1368,
+    "gamestate": 1372,
     "terminal": 16,
 }
 
@@ -214,7 +214,8 @@ def gamestate_randall_dtype() -> np.dtype:
     return np.dtype(
         [
             ("exists", "u1"),
-            ("_pad0", "u1", (3,)),
+            ("_pad0", "u1"),
+            ("phase_offset", "<u2"),
             ("x", "<f4"),
             ("y", "<f4"),
         ],
@@ -250,6 +251,7 @@ def gamestate_dtype() -> np.dtype:
             ("slots", gamestate_player_dtype(), (MAX_PLAYERS,)),
             ("items", item_dtype(), (15,)),
             ("followers", gamestate_player_dtype(), (MAX_PLAYERS,)),
+            ("match_time", "<f4"),
         ],
         align=False,
     )
@@ -274,7 +276,7 @@ def terminal_dtype() -> np.dtype:
             ("alive_count", "u1"),
             ("alive_team_count", "u1"),
             ("team_alive_mask", "u1"),
-            ("_pad0", "u1"),
+            ("truncated", "u1"),
         ],
         align=False,
     )

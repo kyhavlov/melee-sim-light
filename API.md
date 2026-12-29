@@ -1,5 +1,11 @@
 # Runtime API Reference
 
+The native ABI is version 6. Rebuild both sides together when upgrading.
+Check `msl_abi_version()` before passing arrays. This revision adds
+`match_time` (elapsed fraction of the clock, -1 for unlimited matches),
+`stage.randall.phase_offset` (frames relative to the match clock), and
+`terminal.truncated` for external cutoffs.
+
 The public native surface is declared in [`src/api.h`](src/api.h). One `MslBatch` owns its mutable environments
 and initialization-only scratch; the immutable game data is loaded once per process (one data root
 per process) and shared by every batch. Arrays are contiguous. A single frame has
@@ -55,6 +61,31 @@ actions from intermediate observations or resetting during the window.
 In C, pass three disjoint arrays of `frame_count * batch_size` elements. Index
 `t * batch_size + i` contains the input or corresponding output for match `i`
 and relative step `t`. Windows use the same input and output types as `msl_batch_step`.
+
+### Masks and automatic resets
+
+`env.step_window(n, step_mask)` accepts a boolean mask of shape
+`(n, batch_size)`. A false entry holds that match and republishes its state.
+`fresh, terminal = env.step_and_reset_window(n, step_mask)` returns arrays
+of that same shape. The step after a terminal publishes the new entry frame,
+sets `fresh`, and ignores the queued action even when masked. The automatic
+form wraps a fully exhausted buffer before stepping. A window cannot straddle
+the end of a buffer. `env.truncate(ids)` cuts selected episodes at their last
+published frame. Truncation alone does not determine a winner.
+
+C callers can use `msl_batch_step_window_ex` for both modes or
+`msl_batch_step_and_reset` for a single automatic step. Pass a single
+configuration per match. If the next matchup depends on the result, stop at
+the terminal and choose the next configuration before resetting.
+
+### Replay handoff
+
+The source checkout's validator can return a finalized input tape with
+`return_tape=True`. Use `melee_sim.replay.advance(env, lane, tape, 0, stop)`
+to reconstruct a prefix, then `replay.branch(env, lane)` and ordinary live inputs.
+Recorded steps use captured RNG and stage events. Live steps use simulator
+state. Treat tapes as trusted, build-specific data. See
+[the handoff test](tests/test_replay_tape.py) for a working example.
 
 ### Checkpoint and rollback
 

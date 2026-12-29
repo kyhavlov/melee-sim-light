@@ -266,7 +266,7 @@ def test_python_wire_layout_matches_public_c_api() -> None:
     assert dtypes.controller_input_dtype().itemsize == 112
     assert dtypes.input_dtype().itemsize == 32
     assert dtypes.match_config_dtype().itemsize == 52
-    assert dtypes.gamestate_dtype().itemsize == 1368
+    assert dtypes.gamestate_dtype().itemsize == 1372
     assert dtypes.gamestate_stored_dtype().itemsize == 8
     assert dtypes.gamestate_stored_dtype().fields["spent"][1] == 1
     assert dtypes.gamestate_stored_dtype().fields["wall_jumps"][1] == 2
@@ -485,7 +485,10 @@ def test_match_winner() -> None:
     slots["stocks"] = [3, 0, 1, 1]
     slots["percent"] = [40, 100, 10, 20]
     assert msl.match_winner(frame, terminal) is None
-    terminal["done"] = terminal["max_frame_reached"] = 1
+    terminal["done"] = terminal["truncated"] = 1
+    assert msl.match_winner(frame, terminal) is None  # Scenario cutoff only.
+    terminal["truncated"] = 0
+    terminal["max_frame_reached"] = 1
     assert msl.match_winner(frame, terminal) == 2  # 3 stocks beat 1 + 1.
     slots["stocks"][0] = 2
     assert msl.match_winner(frame, terminal) == 0
@@ -774,7 +777,7 @@ def test_envbatch_checkpoint_validates_lifetime_and_buffers(monkeypatch) -> None
 def test_match_config_preserves_per_environment_values(monkeypatch) -> None:
     monkeypatch.setenv("MSL_DATA_DIR", str(ROOT / "data"))
     with msl.EnvBatch(batch_size=2, length=1) as env:
-        for percent in (-1, 101, 12.5, float('nan')):
+        for percent in (-1, 151, 12.5, float('nan')):
             with np.testing.assert_raises(ValueError):
                 env.configure_match(config=msl.MatchConfig(players=(
                     msl.PlayerConfig(msl.Character.FOX, start_percent=percent),

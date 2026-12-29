@@ -12,6 +12,10 @@ class NativeError(RuntimeError):
     pass
 
 
+# Must match MSL_ABI_VERSION in src/api.h.
+ABI_VERSION = 6
+
+
 _RESULTS = {
     1: "invalid argument",
     2: "out of memory",
@@ -39,7 +43,18 @@ def _library_path() -> Path:
 
 @lru_cache(maxsize=1)
 def library() -> ctypes.CDLL:
-    lib = ctypes.CDLL(str(_library_path()))
+    path = _library_path()
+    lib = ctypes.CDLL(str(path))
+    version = getattr(lib, "msl_abi_version", None)
+    actual = "missing"
+    if version is not None:
+        version.argtypes = []
+        version.restype = ctypes.c_uint32
+        actual = version()
+    if actual != ABI_VERSION:
+        raise NativeError(
+            f"Incompatible native library {path}: ABI {actual}, expected {ABI_VERSION}. "
+            "Rebuild the simulator and set MSL_CORE_LIBRARY to the matching build.")
     pointer = ctypes.c_void_p
     size = ctypes.c_size_t
     u32 = ctypes.c_uint32
@@ -60,18 +75,22 @@ def library() -> ctypes.CDLL:
         ("msl_batch_step", [pointer, pointer, pointer, pointer]),
         ("msl_batch_step_window", [pointer, u32, pointer, pointer, pointer]),
         ("msl_batch_step_masked", [pointer, pointer, pointer, pointer, pointer]),
+        ("msl_batch_step_window_ex", [pointer, u32] + [pointer] * 6),
+        ("msl_batch_step_and_reset", [pointer] * 7),
         ("msl_batch_observe", [pointer, pointer, pointer]),
     ):
         try:
-            function = getattr(lib, f"{name}_v5")
+            function = getattr(lib, f"{name}_v6")
         except AttributeError as exc:
             raise NativeError("native library has an incompatible observation ABI") from exc
         function.argtypes = args
         function.restype = ctypes.c_int
         setattr(lib, name, function)
-    lib.msl_match_winner = lib.msl_match_winner_v5
+    lib.msl_match_winner = lib.msl_match_winner_v6
     lib.msl_match_winner.argtypes = [pointer, pointer]
     lib.msl_match_winner.restype = ctypes.c_int
+    lib.msl_batch_truncate.argtypes = [pointer, pointer]
+    lib.msl_batch_truncate.restype = ctypes.c_int
     lib.msl_batch_copy.argtypes = [pointer, pointer, pointer, pointer, u32]
     lib.msl_batch_copy.restype = ctypes.c_int
     lib.msl_batch_save_size.argtypes = [pointer, u32, ctypes.POINTER(size)]

@@ -101,7 +101,7 @@ static int valid_config(const MslCoreMatchConfig* config)
         source_slots[player] = port == 0 ? (uint8_t) player : (uint8_t) (port - 1);
         if (!supported_character(config->players[player].char_id) ||
             config->players[player].handicap > 9 ||
-            config->players[player].start_percent > 100 ||
+            config->players[player].start_percent > 150 ||
             (config->is_teams && config->players[player].team_id > 2) ||
             source_slots[player] >= MSL_CORE_MAX_PLAYERS || (encoded & 0xE0))
         {
@@ -327,15 +327,19 @@ MslCoreResult msl_core_batch_set_max_frame(
     return MSL_CORE_OK;
 }
 
+static bool match_frozen(MslCoreMatch* match)
+{
+    return match->rules.ended || match->rules.truncated ||
+           (match->rules.max_frame >= 0 && match->frame_id >= match->rules.max_frame);
+}
+
 static inline int msl_step_running_match(bool first, MslCoreMatch* match,
                                          const MslCoreInput* input)
 {
     static const MslCoreStageEvents no_stage_events = { 0 };
     // Freeze completed games at the batch boundary. The replay runner
     // can still step the scalar match through recorded tails.
-    if (match->rules.ended || (match->rules.max_frame >= 0 &&
-                               match->frame_id >= match->rules.max_frame))
-    {
+    if (match_frozen(match)) {
         return 0;
     }
     return msl_core_match_step_contiguous(first, match, input,
@@ -345,7 +349,7 @@ static inline int msl_step_running_match(bool first, MslCoreMatch* match,
 MslCoreResult msl_core_batch_step_window(
     MslCoreBatch* batch, uint32_t frame_count, const MslInput* inputs,
     const uint8_t* viewpoints, MslCoreObservation* observations,
-    MslCoreTerminal* terminals)
+    MslCoreTerminal* terminals, const MslWindow* window)
 {
     if (!batch || !frame_count || !inputs || !viewpoints || !observations ||
         !terminals || frame_count > SIZE_MAX / sizeof(*observations) / batch->match_count)
@@ -360,11 +364,21 @@ MslCoreResult msl_core_batch_step_window(
             return MSL_CORE_INVALID_ARGUMENT;
         }
     }
+    if (window && window->fresh) {
+        memset(window->reset_mask, 0, batch->match_count);
+    }
     // Inputs are known in advance. Finish each independent match's
     // window while its state is resident, publishing every intermediate
     // frame before any subsequent callback can change it.
     for (uint32_t i = 0; i < batch->match_count; ++i) {
         MslCoreMatch* match = &batch->matches[i];
+        bool first = true;
+        bool reset = false;
+        if (window && window->fresh) {
+            MslCoreTerminal initial;
+            msl_core_match_write_terminal(match, -1, &initial);
+            reset = initial.done;
+        }
         for (uint32_t t = 0; t < frame_count; ++t) {
             size_t row = (size_t) t * batch->match_count + i;
             MslCoreInput input;
@@ -375,13 +389,34 @@ MslCoreResult msl_core_batch_step_window(
                 __builtin_prefetch(&terminals[next], 1, 3);
                 __builtin_prefetch(&inputs[next], 0, 3);
             }
-            msl_core_translate_input(&input, &inputs[row]);
-            if (msl_step_running_match(t == 0, match, &input) != 0 ||
-                msl_core_match_write_observation(match, viewpoints[i],
-                                                 &observations[row]) != 0) {
+            bool step = !reset && (!window || !window->mask || window->mask[row]);
+            if (reset) {
+                // Reset takes precedence over a hold. Bootstrap and publish
+                // only this lane in the time-major row.
+                window->reset_mask[i] = 1;
+                MslResult result = msl_batch_reset(window->owner, window->configs,
+                    window->reset_mask, observations + row - i);
+                window->reset_mask[i] = 0;
+                if (result != MSL_OK) {
+                    return (MslCoreResult) result;
+                }
+                first = true;
+            } else if (step) {
+                msl_core_translate_input(&input, &inputs[row]);
+                if (msl_step_running_match(first, match, &input) != 0) {
+                    return MSL_CORE_INVALID_STATE;
+                }
+                first = false;
+            }
+            if (!reset && msl_core_match_write_observation(
+                              match, viewpoints[i], &observations[row]) != 0) {
                 return MSL_CORE_INVALID_STATE;
             }
             msl_core_match_write_terminal(match, -1, &terminals[row]);
+            if (window && window->fresh) {
+                window->fresh[row] = reset;
+                reset = terminals[row].done;
+            }
         }
     }
     return MSL_CORE_OK;
@@ -856,3 +891,111 @@ MslCoreResult msl_core_batch_diff_pages(
     }
     return MSL_CORE_OK;
 }
+
+MslCoreResult msl_core_batch_truncate(MslCoreBatch* batch, const uint8_t* mask)
+{
+    if (!batch || !mask) return MSL_CORE_INVALID_ARGUMENT;
+    for (unsigned i = 0; i < batch->match_count; ++i) {
+        if (mask[i] && !batch->initialized[i]) return MSL_CORE_INVALID_STATE;
+    }
+    for (unsigned i = 0; i < batch->match_count; ++i) {
+        if (mask[i] && !match_frozen(&batch->matches[i])) {
+            batch->matches[i].rules.truncated = true;
+        }
+    }
+    return MSL_CORE_OK;
+}
+
+#ifdef MSL_CORE_SHARED
+MslCoreResult msl_core_batch_replay_advance(MslCoreBatch* batch, uint32_t lane,
+    const MslCoreStreamJobHeader* header, const MslCoreStreamFrame* frames,
+    uint32_t count, uint8_t viewpoint, MslCoreObservation* tail, uint32_t tail_count)
+{
+    MslCoreMatch* match;
+    if (batch == NULL || lane >= batch->match_count || frames == NULL ||
+        tail_count > count || (tail_count && tail == NULL)) {
+        return MSL_CORE_INVALID_ARGUMENT;
+    }
+    match = &batch->matches[lane];
+    if (header != NULL) {
+        MslCoreMatchConfig config;
+        msl_core_decode_match_config(&config, (const uint8_t*)&header->config);
+        if (!valid_config(&config) ||
+            msl_core_match_reset(match, batch->game_data, &config, &header->previous)) {
+            return MSL_CORE_INVALID_STATE;
+        }
+        ++batch->checkpoint_generations[lane];
+        batch->initialized[lane] = 1;
+    }
+    if (!batch->initialized[lane]) {
+        return MSL_CORE_INVALID_STATE;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        MslCoreStageEvents events;
+        msl_core_decode_stage_events(&events, (const uint8_t*)&frames[i].stage_events);
+        uint32_t frame_seed = msl_core_get_le32(&frames[i].frame_pre_random_seed);
+        if (msl_core_match_step(match, &frames[i].input, frame_seed, &events)) {
+            return MSL_CORE_INVALID_STATE;
+        }
+        if (i >= count - tail_count &&
+            msl_core_match_write_observation(match, viewpoint, &tail[i - (count - tail_count)])) {
+            return MSL_CORE_INVALID_STATE;
+        }
+    }
+    return MSL_CORE_OK;
+}
+
+MslCoreResult msl_core_batch_replay_step(MslCoreBatch* batch,
+    const MslCoreStreamFrame* frames, const uint8_t* mask, uint8_t replay_authority)
+{
+    if (batch == NULL || frames == NULL || mask == NULL) {
+        return MSL_CORE_INVALID_ARGUMENT;
+    }
+    for (uint32_t lane = 0; lane < batch->match_count; ++lane) {
+        if (!mask[lane]) {
+            continue;
+        }
+        if (!batch->initialized[lane]) {
+            return MSL_CORE_INVALID_STATE;
+        }
+        MslCoreMatch* match = &batch->matches[lane];
+        // Playback can have recorded tails. Live branches stop like ordinary matches.
+        if (!replay_authority && match_frozen(match)) {
+            continue;
+        }
+        MslCoreStageEvents events = { 0 };
+        uint32_t frame_seed = match->random_seed;
+        if (replay_authority) {
+            frame_seed = msl_core_get_le32(&frames[lane].frame_pre_random_seed);
+            msl_core_decode_stage_events(&events, (const uint8_t*)&frames[lane].stage_events);
+        }
+        if (msl_core_match_step(match, &frames[lane].input, frame_seed, &events)) {
+            return MSL_CORE_INVALID_STATE;
+        }
+    }
+    return MSL_CORE_OK;
+}
+
+MslCoreResult msl_core_batch_contacts(const MslCoreBatch* batch, uint8_t* out)
+{
+    if (batch == NULL || out == NULL) { return MSL_CORE_INVALID_ARGUMENT; }
+    for (uint32_t i = 0; i < batch->match_count; ++i) {
+        if (!batch->initialized[i]) { return MSL_CORE_INVALID_STATE; }
+        const MslCoreCompare* frame = msl_core_match_output(&batch->matches[i]);
+        memcpy(out, frame->last_hit_by, MSL_CORE_MAX_PLAYERS);
+        out += MSL_CORE_MAX_PLAYERS;
+        memcpy(out, frame->combo_count, MSL_CORE_MAX_PLAYERS);
+        out += MSL_CORE_MAX_PLAYERS;
+    }
+    return MSL_CORE_OK;
+}
+
+MslCoreResult msl_core_batch_replay_branch(MslCoreBatch* batch, uint32_t lane)
+{
+    if (batch == NULL || lane >= batch->match_count || !batch->initialized[lane]) {
+        return MSL_CORE_INVALID_ARGUMENT;
+    }
+    batch->matches[lane].slippi.stage_event_streams = 0;
+    return MSL_CORE_OK;
+}
+#endif

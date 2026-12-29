@@ -466,7 +466,7 @@ _Static_assert(sizeof(MslCoreObservationStage) == 24,
                "MslCoreObservationStage wire size");
 _Static_assert(sizeof(MslCoreObservationStored) == 8,
                "MslCoreObservationStored wire size");
-_Static_assert(sizeof(MslCoreObservation) == 1368,
+_Static_assert(sizeof(MslCoreObservation) == 1372,
                "MslCoreObservation wire size");
 _Static_assert(sizeof(MslCoreTerminal) == 16,
                "MslCoreTerminal wire size");

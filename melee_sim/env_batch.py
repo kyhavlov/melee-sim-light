@@ -87,7 +87,6 @@ class EnvBatch:
         "_closed",
         "_reset_mask_scratch",
         "_step_mask_scratch",
-        "_pending_reset",
     )
 
     def __init__(
@@ -119,7 +118,6 @@ class EnvBatch:
         self._closed = False
         self._reset_mask_scratch = np.zeros(self.batch_size, dtype=np.uint8)
         self._step_mask_scratch = np.zeros(self.batch_size, dtype=np.uint8)
-        self._pending_reset = np.zeros(self.batch_size, dtype=np.uint8)
 
         lib = _native.library()
         _native.check(
@@ -280,7 +278,6 @@ class EnvBatch:
             ),
             "reset matches",
         )
-        self._pending_reset[:] = 0
         self.t = 0
 
     def reset_matches(self, env_ids: Sequence[int] | np.ndarray) -> None:
@@ -308,7 +305,6 @@ class EnvBatch:
             ),
             "reset selected matches",
         )
-        self._pending_reset[ids] = 0
 
     def reset_cursor(self) -> None:
         self._check_bound()
@@ -343,29 +339,27 @@ class EnvBatch:
         self._check_bound()
         if self.t >= self.length:
             self.reset_cursor()
-        fresh = self._pending_reset.astype(np.bool_)
-        fresh_ids = np.flatnonzero(fresh)
         if step_mask is not None and step_mask.shape != (self.batch_size,):
             raise ValueError("step_mask must have shape (batch_size,)")
-        if fresh_ids.size:
-            self.reset_matches(fresh_ids)
-            np.logical_not(fresh, out=self._step_mask_scratch)
-            if step_mask is not None:
-                self._step_mask_scratch &= np.asarray(step_mask, dtype=np.uint8)
-            step_mask = self._step_mask_scratch
         step_t = self.t
-        self.step(step_mask)
-        terminal = self.terminal_view[step_t]
-        np.copyto(self._pending_reset, terminal["done"])
-        return fresh, terminal
+        fresh = np.empty(self.batch_size, np.uint8)
+        mask = None if step_mask is None else np.ascontiguousarray(step_mask, dtype=np.uint8)
+        _native.check(_native.library().msl_batch_step_and_reset(
+            self._handle, _native.pointer(self.buffers.match_config),
+            _native.pointer(self._inputs_for_frame(step_t)),
+            None if mask is None else _native.pointer(mask),
+            _native.pointer(self.buffers.gamestate[step_t + 1]),
+            _native.pointer(self.buffers.terminal[step_t]), _native.pointer(fresh)),
+            "step and reset matches")
+        self.t += 1
+        return fresh.astype(bool), self.terminal_view[step_t]
 
     def step(self, step_mask: np.ndarray | None = None) -> None:
         """Advance the batch one frame and publish observations for all lanes.
 
         ``step_mask`` selects which matches consume their queued action and
         simulate a frame; unselected matches republish their current state
-        unchanged. Bare ``step`` calls do not participate in
-        ``step_and_reset``'s pending-reset tracking.
+        unchanged. Completed lanes stay frozen until reset.
         """
         frame = self._check_step_index(self.t)
         inputs = self._inputs_for_frame(frame)
@@ -389,29 +383,74 @@ class EnvBatch:
         )
         self.t += 1
 
-    def step_window(self, frame_count: int) -> None:
+    def step_window(self, frame_count: int, step_mask: np.ndarray | None = None) -> None:
         """Consume consecutive action frames and publish each post-step state.
 
         Like repeated step(), this leaves completed matches frozen. The
         entire window must fit in the remaining buffer space.
         """
+        self._rollout(frame_count, step_mask, auto_reset=False)
+
+    def step_and_reset_window(
+        self, frame_count: int, step_mask: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Run consecutive step_and_reset calls, preserving every event row.
+
+        The optional mask and returned reset flags and terminals all have
+        shape (frame_count, batch_size). The window must fit without crossing
+        the ring boundary. An exhausted ring wraps before the first input.
+        """
+        return self._rollout(frame_count, step_mask, auto_reset=True)
+
+    def _rollout(self, frame_count, step_mask, *, auto_reset):
         count = operator.index(frame_count)
         if count <= 0:
             raise ValueError("frame_count must be positive")
-        frame = self._check_step_index(self.t)
+        wrap = auto_reset and self.t == self.length
+        frame = self._check_step_index(0 if wrap else self.t)
         self._check_step_index(frame + count - 1)
+        mask = None
+        if step_mask is not None:
+            mask = np.ascontiguousarray(step_mask, dtype=np.uint8)
+            if mask.shape != (count, self.batch_size):
+                raise ValueError("step_mask must have shape (frame_count, batch_size)")
+        if wrap:
+            self.reset_cursor()
+        fresh = np.empty((count, self.batch_size), dtype=np.bool_) if auto_reset else None
         inputs = self._inputs_for_frame(frame, count)
-        _native.check(
-            _native.library().msl_batch_step_window(
-                self._handle,
-                count,
-                _native.pointer(inputs),
-                _native.pointer(self.buffers.gamestate[frame + 1:frame + 1 + count]),
-                _native.pointer(self.buffers.terminal[frame:frame + count]),
-            ),
-            "step window",
-        )
+        self._write_window(frame, count, inputs, mask, fresh)
         self.t += count
+        if auto_reset:
+            return fresh, self.terminal_view[frame:self.t]
+
+
+    def _write_window(self, frame, count, inputs, mask, fresh):
+        lib = _native.library()
+        obs = _native.pointer(self.buffers.gamestate[frame + 1])
+        end = _native.pointer(self.buffers.terminal[frame])
+        if mask is None and fresh is None:
+            result = lib.msl_batch_step_window(self._handle, count, _native.pointer(inputs), obs, end)
+        else:
+            result = lib.msl_batch_step_window_ex(
+                self._handle, count,
+                _native.pointer(self.buffers.match_config) if fresh is not None else None,
+                _native.pointer(inputs), _native.pointer(mask) if mask is not None else None,
+                obs, end, _native.pointer(fresh) if fresh is not None else None)
+        _native.check(result, "step window")
+
+    def truncate(self, env_ids: Sequence[int] | np.ndarray) -> None:
+        """End selected episodes at their last published frame."""
+        self._check_bound()
+        ids = np.asarray(env_ids, dtype=np.int64)
+        if self.t < 1 or ids.ndim != 1 or np.any(ids < 0) or np.any(ids >= self.batch_size):
+            raise ValueError("Truncation requires a completed step and valid lane indices")
+        self._reset_mask_scratch.fill(0)
+        self._reset_mask_scratch[ids] = 1
+        _native.check(_native.library().msl_batch_truncate(
+            self._handle, _native.pointer(self._reset_mask_scratch)), "truncate matches")
+        latest = self.terminal_view[self.t - 1]
+        latest["truncated"][ids[latest["done"][ids] == 0]] = 1
+        latest["done"][ids] = 1
 
     def observe(self) -> None:
         """Write the current native state without advancing the batch."""
@@ -655,8 +694,8 @@ def _write_match_config(
         port = -1 if player.controller_port is None else int(player.controller_port)
         if not -1 <= port < 4:
             raise ValueError("controller_port must be in 0..3")
-        if not 0 <= player.start_percent <= 100 or int(player.start_percent) != player.start_percent:
-            raise ValueError("start_percent must be an integer in 0..100")
+        if not 0 <= player.start_percent <= 150 or int(player.start_percent) != player.start_percent:
+            raise ValueError("start_percent must be an integer in 0..150")
         target = row["players"][index]
         target["character"] = int(player.character)
         target["team"] = team

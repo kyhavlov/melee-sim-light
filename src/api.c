@@ -1,6 +1,9 @@
 #include "api.h"
 
 #include "runtime/batch.h"
+#ifdef MSL_CORE_SHARED
+#include "python_api.h"
+#endif
 
 #include <math.h>
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM)
@@ -30,6 +33,7 @@ struct MslBatch {
   MslCoreMatchConfig* configs;
   MslCoreInput* inputs;
   uint8_t* viewpoint_players;
+  uint8_t* step_mask;
   uint32_t size;
 };
 
@@ -43,9 +47,11 @@ _Static_assert(sizeof(MslInput) == 32, "MslInput layout");
 _Static_assert(sizeof(MslItem) == 48, "MslItem layout");
 _Static_assert(sizeof(MslObservationStored) == 8, "MslObservationStored layout");
 _Static_assert(offsetof(MslObservationPlayer, stored) == 64, "MslObservationPlayer stored offset");
-_Static_assert(sizeof(MslObservation) == 1368, "MslObservation layout");
+_Static_assert(sizeof(MslObservation) == 1372, "MslObservation layout");
 _Static_assert(sizeof(MslTerminal) == 16, "MslTerminal layout");
 _Static_assert(sizeof(MslSaveHeader) == 16, "MslSaveHeader layout");
+
+uint32_t msl_abi_version(void) { return MSL_ABI_VERSION; }
 
 static MslResult public_result(MslCoreResult result) { return (MslResult)result; }
 
@@ -131,7 +137,7 @@ static int translate_config(const MslMatchConfig* source, MslCoreMatchConfig* ta
         src->facing < MSL_FACING_LEFT || src->facing > MSL_FACING_RIGHT ||
         src->controller_port < MSL_CONTROLLER_PORT_AUTO ||
         src->controller_port >= MSL_MAX_PLAYERS || src->handicap < 1 || src->handicap > 9 ||
-        src->start_percent > 100) {
+        src->start_percent > 150) {
       return -1;
     }
 
@@ -346,7 +352,8 @@ MslResult msl_batch_create(const char* data_root, uint32_t batch_size, MslBatch*
   batch->configs = calloc(batch_size, sizeof(*batch->configs));
   batch->inputs = calloc(batch_size, sizeof(*batch->inputs));
   batch->viewpoint_players = calloc(batch_size, sizeof(*batch->viewpoint_players));
-  if (batch->configs == NULL || batch->inputs == NULL || batch->viewpoint_players == NULL) {
+  batch->step_mask = calloc(batch_size, 1);
+  if (!batch->configs || !batch->inputs || !batch->viewpoint_players || !batch->step_mask) {
     msl_batch_destroy(batch);
     return MSL_OUT_OF_MEMORY;
   }
@@ -372,6 +379,7 @@ void msl_batch_destroy(MslBatch* batch) {
   if (batch->game_data != NULL) {
     release_game_data();
   }
+  free(batch->step_mask);
   free(batch->viewpoint_players);
   free(batch->inputs);
   free(batch->configs);
@@ -388,6 +396,7 @@ int msl_match_winner(const MslObservation* observation, const MslTerminal* termi
   int tied = 0;
 
   if (!observation || !terminal || !terminal->done ||
+      (!terminal->match_ended && !terminal->max_frame_reached) ||
       observation->num_players > MSL_MAX_PLAYERS) {
     return MSL_NO_WINNER;
   }
@@ -493,7 +502,18 @@ MslResult msl_batch_step_window(MslBatch* batch, uint32_t frame_count, const Msl
   }
   return public_result(msl_core_batch_step_window(batch->runtime, frame_count, inputs,
                                                   batch->viewpoint_players, observations,
-                                                  terminals));
+                                                  terminals, NULL));
+}
+
+MslResult msl_batch_step_window_ex(
+    MslBatch* batch, uint32_t frame_count, const MslMatchConfig configs[],
+    const MslInput inputs[], const uint8_t step_mask[],
+    MslObservation observations[], MslTerminal terminals[], uint8_t resetting[]) {
+  if (!batch || (configs == NULL) != (resetting == NULL)) return MSL_INVALID_ARGUMENT;
+  MslWindow window = {.mask = step_mask, .owner = batch, .configs = configs,
+                      .fresh = resetting, .reset_mask = batch->step_mask};
+  return public_result(msl_core_batch_step_window(batch->runtime, frame_count, inputs,
+      batch->viewpoint_players, observations, terminals, &window));
 }
 
 MslResult msl_batch_step_masked(MslBatch* batch, const MslInput inputs[],
@@ -644,3 +664,67 @@ MslResult msl_batch_restore(MslBatch* batch, uint32_t env_index, const void* buf
   batch->viewpoint_players[env_index] = header.viewpoint_player;
   return MSL_OK;
 }
+
+MslResult msl_batch_step_and_reset(MslBatch* batch,
+    const MslMatchConfig configs[], const MslInput inputs[], const uint8_t step_mask[],
+    MslObservation observations[], MslTerminal terminals[], uint8_t resetting[]) {
+  uint32_t i, any_reset = 0;
+  MslResult result;
+  if (batch == NULL || configs == NULL || inputs == NULL || observations == NULL ||
+      terminals == NULL || resetting == NULL) { return MSL_INVALID_ARGUMENT; }
+  result = public_result(msl_core_batch_write_terminal(batch->runtime, terminals,
+      sizeof(*terminals), -1, NULL, 0));
+  if (result != MSL_OK) { return result; }
+  for (i = 0; i < batch->size; ++i) {
+    resetting[i] = terminals[i].done;
+    any_reset |= resetting[i];
+    batch->step_mask[i] = !resetting[i] && (step_mask == NULL || step_mask[i]);
+  }
+  if (any_reset) {
+    result = msl_batch_reset(batch, configs, resetting, observations);
+    if (result != MSL_OK) { return result; }
+  }
+  return msl_batch_step_masked(batch, inputs, batch->step_mask, observations, terminals);
+}
+
+MslResult msl_batch_truncate(MslBatch* batch, const uint8_t mask[]) {
+  return batch == NULL ? MSL_INVALID_ARGUMENT : public_result(
+      msl_core_batch_truncate(batch->runtime, mask));
+}
+
+#ifdef MSL_CORE_SHARED
+MslResult msl_python_replay_advance(MslBatch* batch, uint32_t lane,
+    const void* header, const void* frames, uint32_t count,
+    MslObservation* tail, uint32_t tail_count)
+{
+  if (batch == NULL || lane >= batch->size) {
+    return MSL_INVALID_ARGUMENT;
+  }
+  return public_result(msl_core_batch_replay_advance(batch->runtime, lane, header, frames,
+      count, batch->viewpoint_players[lane], tail, tail_count));
+}
+
+MslResult msl_python_replay_step(MslBatch* batch, const void* frames,
+    const uint8_t mask[], uint8_t replay_authority, MslObservation observations[],
+    MslTerminal terminals[])
+{
+  if (batch == NULL || observations == NULL || terminals == NULL) {
+    return MSL_INVALID_ARGUMENT;
+  }
+  MslCoreResult result = msl_core_batch_replay_step(batch->runtime, frames, mask, replay_authority);
+  return result == MSL_CORE_OK ? msl_batch_observe(batch, observations, terminals)
+                               : public_result(result);
+}
+
+MslResult msl_python_contacts(const MslBatch* batch, uint8_t* out)
+{
+  return batch == NULL ? MSL_INVALID_ARGUMENT :
+      public_result(msl_core_batch_contacts(batch->runtime, out));
+}
+
+MslResult msl_python_replay_branch(MslBatch* batch, uint32_t lane)
+{
+  return batch == NULL ? MSL_INVALID_ARGUMENT :
+      public_result(msl_core_batch_replay_branch(batch->runtime, lane));
+}
+#endif

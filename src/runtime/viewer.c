@@ -372,7 +372,7 @@ static void write_stage(const MslCoreMatch* match, uint8_t* out)
     } else if (match->config.stage_id == MSL_CORE_STAGE_YOSHIS_STORY) {
         float x;
         float y;
-        if (msl_match_randall_position(match, &x, &y)) {
+        if (msl_match_randall_position(match, &x, &y, NULL)) {
             out[offsetof(MslCoreViewerStage, randall_exists)] = 1;
             put_f32(out, offsetof(MslCoreViewerStage, randall_x), x);
             put_f32(out, offsetof(MslCoreViewerStage, randall_y), y);

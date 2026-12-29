@@ -118,7 +118,7 @@ typedef struct MslPlayerConfig {
   int8_t controller_port;
   uint8_t costume;
   uint8_t handicap;
-  uint8_t start_percent; /* Initial damage, 0..100; zero on later stock respawns. */
+  uint8_t start_percent; /* Initial damage, 0..150; zero on later stock respawns. */
 } MslPlayerConfig;
 
 typedef struct MslMatchConfig {
@@ -272,7 +272,8 @@ typedef struct MslObservationPlayer {
 
 typedef struct MslObservationRandall {
   uint8_t exists;
-  uint8_t _pad0[3];
+  uint8_t _pad0;
+  uint16_t phase_offset;
   float x;
   float y;
 } MslObservationRandall;
@@ -304,6 +305,7 @@ typedef struct MslObservation {
   // slots[k], present only while Slippi would record a follower row for her
   // (awake, including her death animation; not while asleep before Rebirth).
   MslObservationPlayer followers[MSL_MAX_PLAYERS];
+  float match_time; /* Elapsed fraction of match clock; -1 for unlimited. */
 } MslObservation;
 
 typedef struct MslTerminal {
@@ -316,8 +318,12 @@ typedef struct MslTerminal {
   uint8_t alive_count;
   uint8_t alive_team_count;
   uint8_t team_alive_mask;
-  uint8_t _pad0;
+  uint8_t truncated; /* External cutoff, distinct from the match result. */
 } MslTerminal;
+
+// Check before binding any array entry points.
+enum { MSL_ABI_VERSION = 6 };
+MSL_API uint32_t msl_abi_version(void);
 
 MSL_API const char* msl_result_string(MslResult result);
 MSL_API MslMatchConfig msl_match_config_default(void);
@@ -341,12 +347,14 @@ MSL_API void msl_batch_destroy(MslBatch* batch);
 MSL_API uint32_t msl_batch_size(const MslBatch* batch);
 
 // Version all calls that read or write the public observation layout.
-#define msl_batch_reset msl_batch_reset_v5
-#define msl_batch_step msl_batch_step_v5
-#define msl_batch_step_window msl_batch_step_window_v5
-#define msl_batch_step_masked msl_batch_step_masked_v5
-#define msl_batch_observe msl_batch_observe_v5
-#define msl_match_winner msl_match_winner_v5
+#define msl_batch_reset msl_batch_reset_v6
+#define msl_batch_step msl_batch_step_v6
+#define msl_batch_step_window msl_batch_step_window_v6
+#define msl_batch_step_window_ex msl_batch_step_window_ex_v6
+#define msl_batch_step_and_reset msl_batch_step_and_reset_v6
+#define msl_batch_step_masked msl_batch_step_masked_v6
+#define msl_batch_observe msl_batch_observe_v6
+#define msl_match_winner msl_match_winner_v6
 
 // Optional tournament scoring. Returns team_id in teams, source_player
 // otherwise, or MSL_NO_WINNER for a tie or unfinished match.
@@ -372,6 +380,18 @@ MSL_API MslResult msl_batch_step_window(MslBatch* batch, uint32_t frame_count,
 MSL_API MslResult msl_batch_step_masked(MslBatch* batch, const MslInput inputs[],
                                         const uint8_t step_mask[],
                                         MslObservation observations[], MslTerminal terminals[]);
+// A step mask and resetting flags have frame_count * batch_size rows.
+// Pass both configs (one per match) and resetting for automatic resets,
+// or NULL for both to keep terminal matches frozen. On the frame after
+// a terminal, reset takes precedence over the mask and ignores the input.
+MSL_API MslResult msl_batch_step_window_ex(
+    MslBatch* batch, uint32_t frame_count, const MslMatchConfig configs[],
+    const MslInput inputs[], const uint8_t step_mask[],
+    MslObservation observations[], MslTerminal terminals[], uint8_t resetting[]);
+MSL_API MslResult msl_batch_step_and_reset(MslBatch* batch,
+    const MslMatchConfig configs[], const MslInput inputs[], const uint8_t step_mask[],
+    MslObservation observations[], MslTerminal terminals[], uint8_t resetting[]);
+MSL_API MslResult msl_batch_truncate(MslBatch* batch, const uint8_t mask[]);
 MSL_API MslResult msl_batch_observe(const MslBatch* batch, MslObservation observations[],
                                     MslTerminal terminals[]);
 

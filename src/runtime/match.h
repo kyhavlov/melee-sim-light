@@ -32,6 +32,7 @@ typedef struct MslCoreMatchRules {
     u32 frame_count;
     s32 max_frame;
     bool ended;
+    bool truncated;
     bool was_ledge_catching[MSL_MAX_PLAYERS];
     u32 ledge_grabs[MSL_MAX_PLAYERS];
     u8 respawn_reservation_timer[6];

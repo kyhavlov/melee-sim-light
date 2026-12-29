@@ -31,6 +31,16 @@ uint32_t msl_core_batch_match_count(const MslCoreBatch* batch);
 MslCoreResult msl_core_batch_reset_matches(
     MslCoreBatch* batch, const MslCoreMatchConfig* configs,
     size_t config_stride, const uint8_t* match_mask, size_t mask_stride);
+MslCoreResult msl_core_batch_truncate(MslCoreBatch* batch, const uint8_t* mask);
+#ifdef MSL_CORE_SHARED
+MslCoreResult msl_core_batch_replay_advance(MslCoreBatch* batch, uint32_t lane,
+    const MslCoreStreamJobHeader* header, const MslCoreStreamFrame* frames,
+    uint32_t count, uint8_t viewpoint, MslCoreObservation* tail, uint32_t tail_count);
+MslCoreResult msl_core_batch_replay_step(MslCoreBatch* batch,
+    const MslCoreStreamFrame* frames, const uint8_t* mask, uint8_t replay_authority);
+MslCoreResult msl_core_batch_contacts(const MslCoreBatch* batch, uint8_t* out);
+MslCoreResult msl_core_batch_replay_branch(MslCoreBatch* batch, uint32_t lane);
+#endif
 MslCoreResult msl_core_batch_set_max_frame(
     MslCoreBatch* batch, uint32_t index, int32_t max_frame);
 static inline void msl_core_translate_input(MslCoreInput* dst, const MslInput* src)
@@ -48,10 +58,18 @@ static inline void msl_core_translate_input(MslCoreInput* dst, const MslInput* s
     }
 }
 
+typedef struct MslWindow {
+    const uint8_t* mask;
+    MslBatch* owner;
+    const MslMatchConfig* configs;
+    uint8_t* fresh;
+    uint8_t* reset_mask;
+} MslWindow;
+
 MslCoreResult msl_core_batch_step_window(
     MslCoreBatch* batch, uint32_t frame_count, const MslInput* inputs,
     const uint8_t* viewpoints, MslCoreObservation* observations,
-    MslCoreTerminal* terminals);
+    MslCoreTerminal* terminals, const MslWindow* rollout);
 MslCoreResult msl_core_batch_step_matches(
     MslCoreBatch* batch, const MslCoreInput* inputs, size_t input_stride,
     const uint8_t* match_mask, size_t mask_stride);

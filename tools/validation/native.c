@@ -3288,6 +3288,7 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
       "recorded_leader_inputs",
       "projected_magnifier_visibility",
       "recorded_leader_rng",
+      "return_tape",
       NULL,
   };
   PyObject* frames_obj;
@@ -3331,6 +3332,7 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
   const char* stadium_monitor_view = NULL;
   int retail_camera = 0;
   int brawl_offscreen_damage = 0;
+  int return_tape = 0;
   struct ArrowSchema* schema;
   struct ArrowArray* array;
   ArrowNode frames;
@@ -3349,7 +3351,7 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
   (void)self;
 
   if (!PyArg_ParseTupleAndKeywords(
-          args, kwargs, "OOOssss|OKdpppppppiiziiy#y#piipppppzppppp:validate_replay", keywords,
+          args, kwargs, "OOOssss|OKdpppppppiiziiy#y#piipppppzpppppp:validate_replay", keywords,
           &frames_obj, &start_obj,
           &metadata_obj, &qemu_path, &sysroot, &binary_path, &data_root, &start_frame_obj,
           &frames_limit, &timeout, &signed_zero_equal, &direct_native, &ucf_cardinals_1_0_enabled,
@@ -3361,7 +3363,7 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
           &finalized_through, &frame_start_rng, &stock_share_rng, &recorded_follower_inputs,
           &stadium_transformations, &legacy_screen_ko, &stadium_monitor_view,
           &retail_camera, &brawl_offscreen_damage, &recorded_leader_inputs,
-          &projected_magnifier_visibility, &recorded_leader_rng)) {
+          &projected_magnifier_visibility, &recorded_leader_rng, &return_tape)) {
     return NULL;
   }
   if (timeout <= 0.0 || !isfinite(timeout)) {
@@ -3547,6 +3549,30 @@ static PyObject* validate_replay(PyObject* self, PyObject* args, PyObject* kwarg
   state.next_input_pos = 0;
   state.latest_raw_frame = INT32_MIN;
   build_input(&replay, &rows, 0, &state.previous);
+
+  if (return_tape) {
+    size_t size;
+    char* cursor;
+    if ((uint64_t)state.process_end_pos >=
+        (PY_SSIZE_T_MAX - sizeof(MslCoreStreamJobHeader)) / sizeof(MslCoreStreamFrame)) {
+      PyErr_SetString(PyExc_OverflowError, "replay tape is too large");
+      goto done;
+    }
+    state.server_protocol = 1;
+    size = sizeof(MslCoreStreamJobHeader) +
+           (state.process_end_pos + 1) * sizeof(MslCoreStreamFrame);
+    result = PyBytes_FromStringAndSize(NULL, size);
+    if (result == NULL) {
+      goto done;
+    }
+    cursor = PyBytes_AS_STRING(result);
+    while (state.next_input_pos <= state.process_end_pos) {
+      refill_write_buffer(&state);
+      memcpy(cursor, state.write_buf, state.write_len);
+      cursor += state.write_len;
+    }
+    goto done;
+  }
 
   runner_started = monotonic_seconds();
   Py_BEGIN_ALLOW_THREADS if (runner_stdin >= 0) {
