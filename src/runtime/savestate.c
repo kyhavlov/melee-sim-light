@@ -68,6 +68,15 @@ typedef struct RelocBases {
     size_t image_size;
 } RelocBases;
 
+static uint64_t hash_bytes(uint64_t hash, const void* data, size_t size)
+{
+    const uint8_t* bytes = data;
+    while (size-- != 0) {
+        hash = (hash ^ *bytes++) * UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM) && defined(__APPLE__)
 // Mach-O image range of the image containing the anchor: the union of all
 // mapped segments, mirroring the PT_LOAD walk in the ELF branch below.
@@ -127,6 +136,7 @@ static int find_image_range_macho(const void* anchor, uintptr_t* base,
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM) && !defined(__APPLE__)
 typedef struct ImageRangeQuery {
     uintptr_t anchor;
+    uint64_t build_hash;
     uintptr_t base;
     size_t size;
 } ImageRangeQuery;
@@ -160,12 +170,33 @@ static int find_image_range(struct dl_phdr_info* info, size_t size, void* data)
     }
     query->base = begin;
     query->size = end - begin;
+    // Saved callbacks are image-relative. Two links can have the same
+    // size and different function offsets. Include the mapped ELF notes
+    // (in particular the GNU build ID) in the compatibility check.
+    for (i = 0; i < info->dlpi_phnum; ++i) {
+        const ElfW(Phdr)* note = &info->dlpi_phdr[i];
+        if (note->p_type != PT_NOTE || !note->p_filesz) {
+            continue;
+        }
+        for (ElfW(Half) j = 0; j < info->dlpi_phnum; ++j) {
+            const ElfW(Phdr)* load = &info->dlpi_phdr[j];
+            if (load->p_type == PT_LOAD && (load->p_flags & PF_R) &&
+                note->p_vaddr >= load->p_vaddr &&
+                note->p_vaddr + note->p_filesz <= load->p_vaddr + load->p_filesz)
+            {
+                const void* data = (const void*) (info->dlpi_addr + note->p_vaddr);
+                query->build_hash = hash_bytes(query->build_hash, data, note->p_filesz);
+                break;
+            }
+        }
+    }
     return 1;
 }
 #endif
 
-static void current_image_range(uintptr_t* base, size_t* size)
+static uint64_t current_image_range(uintptr_t* base, size_t* size)
 {
+    uint64_t build_hash = 0;
     *base = 0;
     *size = 0;
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM)
@@ -177,7 +208,7 @@ static void current_image_range(uintptr_t* base, size_t* size)
                                     &found_size) ||
             found_base == 0 || found_size == 0)
         {
-            return;
+            return 0;
         }
         *base = found_base;
         *size = found_size;
@@ -190,22 +221,15 @@ static void current_image_range(uintptr_t* base, size_t* size)
         if (dl_iterate_phdr(find_image_range, &query) == 0 ||
             query.base == 0 || query.size == 0)
         {
-            return;
+            return 0;
         }
         *base = query.base;
         *size = query.size;
+        build_hash = query.build_hash;
     }
 #endif
 #endif
-}
-
-static uint64_t hash_bytes(uint64_t hash, const void* data, size_t size)
-{
-    const uint8_t* bytes = data;
-    while (size-- != 0) {
-        hash = (hash ^ *bytes++) * UINT64_C(1099511628211);
-    }
-    return hash;
+    return build_hash;
 }
 
 static uint64_t layout_hash(void)
@@ -391,7 +415,7 @@ static void fill_header(MslSavestateHeader* header, const MslCoreMatch* match)
     memcpy(header->magic, savestate_magic, sizeof(header->magic));
     header->version = MSL_SAVESTATE_VERSION;
     header->pointer_size = sizeof(void*);
-    header->layout_hash = layout_hash();
+    header->layout_hash = layout_hash() ^ current_image_range(&image_base, &image_size);
     header->game_data_fingerprint = match->game_data->fingerprint;
     header->match_size = sizeof(*match);
     header->arena_used = match->memory.used;
@@ -404,7 +428,6 @@ static void fill_header(MslSavestateHeader* header, const MslCoreMatch* match)
     header->source_native_dat = (uintptr_t) match->game_data->native_dat.arena;
     header->source_native_dat_size = match->game_data->native_dat.arena_used;
 #endif
-    current_image_range(&image_base, &image_size);
     header->source_image = image_base;
     header->source_image_size = image_size;
 }
@@ -513,11 +536,11 @@ static int compatible_header(const MslSavestateHeader* header,
     size_t required;
     uintptr_t image_base;
     size_t image_size;
-    current_image_range(&image_base, &image_size);
+    uint64_t build_hash = current_image_range(&image_base, &image_size);
     if (memcmp(header->magic, savestate_magic, sizeof(header->magic)) != 0 ||
         header->version != MSL_SAVESTATE_VERSION ||
         header->pointer_size != sizeof(void*) ||
-        header->layout_hash != layout_hash() ||
+        header->layout_hash != (layout_hash() ^ build_hash) ||
         header->match_size != sizeof(MslCoreMatch) ||
         destination->game_data == NULL ||
         header->game_data_fingerprint != destination->game_data->fingerprint ||
