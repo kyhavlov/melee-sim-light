@@ -1,5 +1,68 @@
 # Performance baseline
 
+## Public C API
+
+AMD Ryzen 9 9950X3D, CPU 7 on the 96 MiB V-cache CCD, performance governor,
+Linux x86-64, GCC 13.3.0. Each cell is the median of five runs in match-frames
+per second. Both builds use host-specific instructions, including AVX-512 here.
+
+| Build | Matches | 1 frame per call | 16 frames per call |
+| --- | ---: | ---: | ---: |
+| Release | 256 | 137,295 | 193,196 |
+| Release | 512 | 126,265 | 179,780 |
+| Profile-guided | 256 | 147,367 | 217,525 |
+| Profile-guided | 512 | 135,159 | 201,618 |
+
+For each batch size, select evenly spaced games from the 528 human input
+tapes. Reset two independent batches to the same public match configurations.
+Run 12 warmup windows, then 70 timed windows of 16 frames each. Alternate
+which batch runs first and compare every observation and terminal byte outside
+the timer. The scalar batch makes 16 calls per window. Neither batch reached
+a terminal in these prefixes. Inputs, initialization, Python and policy inference
+are outside the timer. Digests including warmup were `f8bb9ecbb8356f09` at 256
+and `b6a6fa3612f57aa5` at 512 across both builds.
+
+```sh
+make -j12 native-release-benchmark native-pgo
+make benchmark-prepare
+for n in 256 512; do
+  for build in native-release native-pgo; do
+    taskset -c 7 build/melee_core/$build/replay-bench data/raw \
+      build/melee_core/benchmark/cases.tsv --public-window 16 "$n"
+  done
+done
+```
+
+Repeat with alternating build order. Keep the SMT sibling idle. Discard
+runs with more than 0.5% off-CPU time in either mode, sibling load over
+5%, or other load above six cores (three if more than one shares the CCD).
+The older internal benchmark below has a different startup and reset schedule.
+
+## Building for throughput
+
+`make -j12 python-release` builds the shared library with the standard release
+profile. Set `MSL_CORE_LIBRARY=$PWD/build/melee_core/python-release/libmelee_core.so`
+in the Python process's environment. Local development builds and packaged
+libraries keep their portable defaults.
+
+The optional `native-pgo` and `python-pgo` targets train GCC on generated
+inputs across the roster. They require extracted data, Linux x86-64 and
+GCC 13.3.0. Each target builds twice in a separate directory and uses
+selective link-time optimization. Leave the arithmetic and translation-unit
+exclusions in `tools/build/profile.mk` intact. Rebuild on the deployment CPU.
+For the profiled Python library use
+
+```sh
+make -j12 python-pgo
+export MSL_CORE_LIBRARY="$PWD/build/melee_core/python-pgo/shared/libmelee_core.so"
+```
+
+Use `make pose-curve-check` for the direct decoder comparison. Run
+`make native-pgo MSL_REPLAY_ARITHMETIC=1 MSL_PGO_BUILD="$PWD/build/melee_core/pgo-validation"`
+to build a separate replay runner for validation.
+
+## Earlier internal benchmark
+
 Measured at `8cf34043` on 2026-09-21: AMD Ryzen 9 9950X3D, CPU 0 on the
 96 MiB V-cache CCD, Linux x86-64, GCC 13.3.0, performance governor.
 Use the root Makefile's strict native-release flags.

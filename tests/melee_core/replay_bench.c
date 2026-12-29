@@ -478,6 +478,102 @@ static uint64_t hash_bytes(uint64_t hash, const void* data, size_t size) {
   return hash;
 }
 
+// Compare one public call per frame with one call per window. Run both
+// batches on identical time-major inputs and check every published byte
+// outside the timer. Alternate which batch runs first on each window.
+static int msl_public_benchmark(const char* root, const char* manifest, uint32_t n,
+                                uint32_t frames) {
+  enum { warmup = 12, windows = 70 };
+  ReplayCase* cases = NULL;
+  uint32_t count = 0;
+  uint64_t digest = UINT64_C(14695981039346656037), finished = 0;
+  double elapsed[2] = {0}, cpu[2] = {0};
+  MslBatch* batch[2] = {0};
+  MslObservation* obs[2] = {0};
+  MslTerminal* end[2] = {0};
+  size_t rows = (size_t)n * frames;
+  int result = 1;
+  if (!n || n > 16384 || !frames || frames > 128) return 2;
+  MslInput* inputs = calloc(rows, sizeof(*inputs));
+  MslMatchConfig* configs = calloc(n, sizeof(*configs));
+  if (!inputs || !configs || load_cases(manifest, &cases, &count) || !count) goto done;
+  for (uint32_t j = 0; j < n; j++) {
+    const MslCoreMatchConfig* source = &cases[(size_t)j * count / n].header->config;
+    MslMatchConfig config = msl_match_config_default();
+    config.stage = source->stage_id;
+    config.num_players = source->num_players;
+    config.is_teams = source->is_teams;
+    config.random_seed = source->initial_random_seed;
+    config.ucf_cardinals = source->ucf_cardinals_1_0_enabled;
+    if (source->num_players > MSL_MAX_PLAYERS) goto done;
+    for (uint32_t i = 0; i < source->num_players; i++) {
+      config.players[i].character = source->players[i].char_id;
+      config.players[i].costume = source->players[i].costume_id;
+      if (config.is_teams) config.players[i].team = source->players[i].team_id;
+    }
+    configs[j] = config;
+  }
+  for (int b = 0; b < 2; b++) {
+    obs[b] = calloc(rows, sizeof(**obs));
+    end[b] = calloc(rows, sizeof(**end));
+    if (!obs[b] || !end[b] || msl_batch_create(root, n, &batch[b]) ||
+        msl_batch_reset(batch[b], configs, NULL, obs[b]))
+      goto done;
+  }
+  for (int w = 0; w < windows + warmup; w++) {
+    for (uint32_t t = 0; t < frames; t++) {
+      for (uint32_t j = 0; j < n; j++) {
+        ReplayCase* c = &cases[(size_t)j * count / n];
+        uint32_t k = (w * frames + t + 1) % c->header->frame_count;
+        for (uint32_t i = 0; i < MSL_MAX_PLAYERS; i++) {
+          const MslCoreInputPlayer* p = &c->inputs[k].p[i];
+          inputs[t * n + j].players[i] =
+              (MslInputPlayer){p->buttons, p->main_x, p->main_y, p->c_x, p->c_y, p->l, p->r};
+        }
+      }
+    }
+    for (int order = 0; order < 2; order++) {
+      int b = (w & 1) ^ order;
+      double start = seconds_now(), cs = cpu_seconds_now();
+      if (b) {
+        if (msl_batch_step_window(batch[b], frames, inputs, obs[b], end[b])) goto done;
+      } else {
+        for (uint32_t t = 0; t < frames; t++) {
+          if (msl_batch_step(batch[b], inputs + n * t, obs[b] + n * t, end[b] + n * t)) goto done;
+        }
+      }
+      if (w >= warmup) {
+        elapsed[b] += seconds_now() - start;
+        cpu[b] += cpu_seconds_now() - cs;
+      }
+    }
+    if (memcmp(obs[0], obs[1], rows * sizeof(**obs)) ||
+        memcmp(end[0], end[1], rows * sizeof(**end))) {
+      fprintf(stderr, "public step mismatch at window %d\n", w);
+      goto done;
+    }
+    for (size_t j = 0; j < rows; j++) finished += end[0][j].done;
+    digest = hash_bytes(digest, obs[0], rows * sizeof(**obs));
+    digest = hash_bytes(digest, end[0], rows * sizeof(**end));
+  }
+  printf("public envs=%u step=%u frames=%zu rows_equal=%zu done=%" PRIu64
+         " scalar=%.0f window=%.0f gain=%.3f lost=%.6f,%.6f hash=%016" PRIx64 "\n",
+         n, frames, rows * windows, rows * (windows + warmup), finished,
+         rows * windows / elapsed[0], rows * windows / elapsed[1], elapsed[0] / elapsed[1] - 1,
+         1 - cpu[0] / elapsed[0], 1 - cpu[1] / elapsed[1], digest);
+  result = 0;
+done:
+  for (int b = 0; b < 2; b++) {
+    if (batch[b]) msl_batch_destroy(batch[b]);
+    free(obs[b]);
+    free(end[b]);
+  }
+  free(inputs);
+  free(configs);
+  unload_cases(cases, count);
+  return result;
+}
+
 int main(int argc, char** argv) {
   const char* data_root;
   const char* manifest;
@@ -506,10 +602,16 @@ int main(int argc, char** argv) {
   moncontrol(0);
 #endif
 
+  if (argc == 6 && strcmp(argv[3], "--public-window") == 0) {
+    uint32_t frames;
+    if (parse_u32(argv[4], &frames) || parse_u32(argv[5], &match_count)) return 2;
+    return msl_public_benchmark(argv[1], argv[2], match_count, frames);
+  }
+
   if (argc < 3) {
     fprintf(stderr,
             "usage: %s DATA_ROOT MANIFEST [--matches N] [--match-frames N] "
-            "[--resident-matches N] [--warmup-ticks N]\n",
+            "[--resident-matches N] [--warmup-ticks N] or --public-window FRAMES MATCHES\n",
             argv[0]);
     return 2;
   }

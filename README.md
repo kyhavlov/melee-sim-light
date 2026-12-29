@@ -21,12 +21,18 @@ Exact Slippi replay reproduction can also differ because of historical rounding
 differences, missing raw inputs, and uninitialized recorded bytes. These are
 replay limitations rather than missing gameplay mechanics.
 
-Benchmarks ([details](agent_docs/performance/BASELINE.md)):
+**Match-frames per second** on one AMD Ryzen 9 9950X3D core
+([benchmark details](agent_docs/performance/BASELINE.md))
 
-| CPU | Batch size | Per-core FPS |
-| ---: | ---: | ---: |
-| AMD Ryzen 9 9950X3D | 256 | 124,142 |
-| AMD Ryzen 9 9950X3D | 512 | 120,607 |
+| Build | Matches | 1 frame per call | 16 frames per call |
+| --- | ---: | ---: | ---: |
+| Release | 256 | 137,295 | 193,196 |
+| Release | 512 | 126,265 | 179,780 |
+| Profile-guided | 256 | 147,367 | 217,525 |
+| Profile-guided | 512 | 135,159 | 201,618 |
+
+When inputs are known ahead of time, `step_window(16)` writes all 16 frames
+in one call. Both columns include observations and terminal flags.
 
 ## Quick Start
 
