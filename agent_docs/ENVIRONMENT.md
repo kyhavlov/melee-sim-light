@@ -56,11 +56,11 @@ make validator
   the same locks as a gcc-13.4 build of the same tree. When the distro no longer packages gcc-13,
   `apt-get download` + `dpkg-deb -x` into `build/host-gcc13/` with a `-B` wrapper script gives the
   pinned compiler without root (see `build/host-gcc13/gcc13.sh` on the certified host).
-- The gate build is `-O0 -ffp-contract=off`; only `MSL/trigf.o` and `runtime/math.o` compile at
-  `-O2 -ffp-contract=fast` with `-mfma`, which is why the profile is x86-64 in practice.
-- The **release** profile adds `-march=native -mtune=native` (`RELEASE_ARCH_FLAGS`), so that binary
-  is CPU-specific. Contraction stays off, so output is expected to be identical; confirm it once
-  per host with `make validation-release-supported-domain` rather than assuming it.
+- Native builds target the host CPU with `-O2`, selected `-O3` units and
+  `-ffp-contract=off`. Only `MSL/trigf.o` and `runtime/math.o` allow
+  contraction with `-ffp-contract=fast` and `-mfma` on x86-64. Rebuild on
+  the deployment CPU. The native and native-release runners use the same
+  flags in separate build directories.
 - The PPC oracle is host-independent: qemu's PPC FPU is softfloat and the cross compiler produced a
   bit-identical `melee-core-ppc` from amd64 and arm64 hosts (measured 2026-07-30). Only the host-arch
   half of the toolchain tree differs.

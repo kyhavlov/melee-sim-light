@@ -332,15 +332,6 @@ ifneq ($(MSL_EXTENSION_DIR),)
 NATIVE_CPPFLAGS += -DMSL_WITH_EXTENSION -I$(MSL_EXTENSION_DIR)
 endif
 PYTHON_CPPFLAGS := $(NATIVE_CPPFLAGS) -DMSL_CORE_SHARED
-# Opt in only when the process can reserve static TLS for this library.
-# General-purpose wheels must remain loadable after other native modules.
-ifeq ($(MSL_STATIC_TLS),1)
-ifneq ($(UNAME_S)-$(HOST_TARGET_ARCH),Linux-x86_64)
-$(error MSL_STATIC_TLS requires Linux x86-64)
-endif
-PYTHON_CPPFLAGS += -ftls-model=initial-exec
-SHARED_LIB_LINK_FLAGS += -ftls-model=initial-exec
-endif
 WASM_CPPFLAGS := $(CPPFLAGS) -I$(WASM_GENERATED_DIR) \
 	-DMSL_CORE_NATIVE -DMSL_CORE_WASM
 CFLAGS := \
@@ -356,23 +347,22 @@ CFLAGS := \
 HOSTED_LEGACY_CFLAGS := \
 	-Werror=implicit-function-declaration -Wno-int-conversion \
 	-Wno-incompatible-pointer-types
-NATIVE_CFLAGS = $(CFLAGS) $(HOST_ARCH_FLAGS) -fno-pie \
-	$(HOSTED_LEGACY_CFLAGS)
 NATIVE_LINK_FLAGS ?=
-# Native and Python releases share strict O2 defaults. The object lists
+# Native and Python builds share strict O2 defaults. The object lists
 # below preserve game trig calls and apply O3 to selected owners.
 # `__fmadds` is an MWCC intrinsic, so release emits it directly instead of
 # paying an out-of-line call for every fused multiply-add.
-NATIVE_RELEASE_CFLAGS := $(CFLAGS) -fno-pie -fomit-frame-pointer \
+NATIVE_RELEASE_CFLAGS := $(filter-out -O0,$(CFLAGS)) -fno-pie -fomit-frame-pointer \
 	-fcf-protection=none -fno-asynchronous-unwind-tables -fno-unwind-tables \
 	$(HOSTED_LEGACY_CFLAGS) $(HOST_ARCH_FLAGS) $(FMA_FLAGS) \
 	-DMSL_NATIVE_INLINE_FMADDS -O2 $(RELEASE_ARCH_FLAGS)
+NATIVE_CFLAGS := $(NATIVE_RELEASE_CFLAGS)
 NATIVE_BASE_CFLAGS := $(NATIVE_CFLAGS)
 WASM_CFLAGS = $(CFLAGS) $(HOSTED_LEGACY_CFLAGS)
 NATIVE_LINK_FLAGS += -pthread
 SHARED_LIB_LINK_FLAGS += -pthread
-$(NATIVE_OBJ_DIR)/src/api.o: NATIVE_CFLAGS += -pthread
-$(PYTHON_OBJ_DIR)/src/api.o: PYTHON_CFLAGS += -pthread
+$(NATIVE_OBJ_DIR)/src/api.o: override NATIVE_CFLAGS += -pthread
+$(PYTHON_OBJ_DIR)/src/api.o: override NATIVE_CFLAGS += -pthread
 
 LDLIBS := -lm
 
@@ -410,7 +400,6 @@ $(WASM_OBJ_DIR)/src/runtime/math.o: CFLAGS += -O2 -ffp-contract=fast -fno-builti
 $(PYTHON_OBJ_DIR)/gameplay/MSL/trigf.o: override NATIVE_CFLAGS += -O2 -ffp-contract=fast -fno-builtin-sinf -fno-builtin-cosf $(FMA_FLAGS)
 $(PYTHON_OBJ_DIR)/src/runtime/math.o: override NATIVE_CFLAGS += -O2 -ffp-contract=fast -fno-builtin-sinf -fno-builtin-cosf $(FMA_FLAGS)
 
-ifeq ($(NATIVE_RELEASE_PROFILE),1)
 # GCC combines adjacent sinf/cosf queries into host sincosf at higher
 # optimization levels. These units require the two MSL functions in
 # src/MSL/trigf.c to preserve the original game rounding.
@@ -446,12 +435,25 @@ $(MSL_GAME_TRIG_OBJS) \
 $(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(MSL_GAME_TRIG_OBJS)): override NATIVE_CFLAGS += $(MSL_NATIVE_TRIG_FLAGS)
 $(NATIVE_RELEASE_OPT_OBJS) \
 $(patsubst $(NATIVE_OBJ_DIR)/%,$(PYTHON_OBJ_DIR)/%,$(NATIVE_RELEASE_OPT_OBJS)): override NATIVE_CFLAGS += -O3
-endif
 
-ifneq ($(MSL_PGO_PHASE),)
+# Reserve the context register consistently across all C units and LTO.
+# Only GCC on Linux x86-64 uses this calling convention.
+ifeq ($(UNAME_S)-$(HOST_TARGET_ARCH),Linux-x86_64)
+MSL_GCC := $(shell $(HOST_CC) -dumpfullversion 2>/dev/null)
+endif
+ifneq ($(MSL_GCC),)
+ifneq ($(filter python-shared,$(MAKECMDGOALS)),)
+MSL_SHARED_LTO := 1
+endif
+ifneq ($(filter 1 python-pgo,$(MSL_SHARED_LTO) $(MSL_PGO_TARGET)),)
+PYTHON_CPPFLAGS += -DMSL_CONTEXT_REGISTER -ffixed-r15
+SHARED_LIB_LINK_FLAGS += -ffixed-r15
+endif
+endif
+ifneq ($(MSL_PGO_PHASE)$(MSL_SHARED_LTO),)
 include $(ROOT)/tools/build/profile.mk
 endif
-NATIVE_FLAGS_SIGNATURE := $(NATIVE_CPPFLAGS)|$(NATIVE_BASE_CFLAGS)|$(NATIVE_LINK_FLAGS)|$(NATIVE_RELEASE_PROFILE)|$(NATIVE_SUBSYSTEM_PROFILE)|$(MSL_NATIVE_TRIG_FLAGS)|$(MSL_GAME_TRIG_OBJS)|$(NATIVE_RELEASE_OPT_OBJS)
+NATIVE_FLAGS_SIGNATURE := $(NATIVE_CPPFLAGS)|$(NATIVE_BASE_CFLAGS)|$(NATIVE_LINK_FLAGS)|$(NATIVE_SUBSYSTEM_PROFILE)|$(MSL_NATIVE_TRIG_FLAGS)|$(MSL_GAME_TRIG_OBJS)|$(NATIVE_RELEASE_OPT_OBJS)
 
 .PHONY: ppc-layout ppc-layout-check all bootstrap extract ppc native python-library native-release native-release-benchmark runtime-census large-batch-smoke benchmark-prepare benchmark-native subsystem-profile benchmark-9950x3d-vcache-256 benchmark-9950x3d-vcache-512 benchmark-9950x3d-frequency-256 benchmark-9950x3d-frequency-512 wasm wasm-smoke viewer-build viewer viewer-smoke viewer-production-smoke viewer-schema viewer-schema-check lifecycle-benchmark source-check validator validation-suite validation-supported-domain validation-release-supported-domain clean toolchain data-check ppc-smoke native-smoke test test-full format-check slpz-convert FORCE
 
@@ -459,21 +461,24 @@ all: native python-library
 
 # Keep identical object names between training and use. Isolate the counters
 # per invocation to avoid stale or accumulated profiles.
-MSL_PGO_BUILD = $(BUILD_ROOT)/$@
+MSL_PGO_BUILD = $(BUILD_ROOT)/$(MSL_PGO_TARGET)
 .PHONY: native-pgo python-pgo
+native-pgo python-pgo: MSL_PGO_TARGET = $@
 native-pgo python-pgo: strict-release-flags data-check
-	@test "$(UNAME_S)-$(HOST_TARGET_ARCH)" = Linux-x86_64 && \
-		test "$$($(HOST_CC) -dumpfullversion)" = 13.3.0 || \
-		{ echo "Profile builds require Linux x86-64 and GCC 13.3.0" >&2; exit 2; }
-	@mkdir -p "$(MSL_PGO_BUILD)"
-	+@set -eu; profile=$$(mktemp -d "$(MSL_PGO_BUILD)/counts.XXXXXXXX"); \
-		trap 'rm -rf "$$profile"' EXIT; \
-		for phase in generate use; do \
-			$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" msl-profile-$$phase \
-				NATIVE_BUILD="$(MSL_PGO_BUILD)" PYTHON_BUILD="$(MSL_PGO_BUILD)/shared" \
-				MSL_PGO_DIR="$$profile" MSL_PGO_PHASE=$$phase MSL_PGO_TARGET=$@ \
-				NATIVE_RELEASE_PROFILE=1; \
-		done
+	+@$(msl_train_profile)
+
+define msl_train_profile
+test "$(MSL_GCC)" = 13.3.0 || \
+	{ echo "Profile builds require Linux x86-64 and GCC 13.3.0" >&2; exit 2; }
+mkdir -p "$(MSL_PGO_BUILD)"
+set -eu; profile=$$(mktemp -d "$(MSL_PGO_BUILD)/counts.XXXXXXXX"); \
+	trap 'rm -rf "$$profile"' EXIT; \
+	for phase in generate use; do \
+		$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" msl-profile-$$phase \
+			NATIVE_BUILD="$(MSL_PGO_BUILD)" PYTHON_BUILD="$(MSL_PGO_BUILD)/shared" \
+			MSL_PGO_DIR="$$profile" MSL_PGO_PHASE=$$phase MSL_PGO_TARGET=$(MSL_PGO_TARGET); \
+	done
+endef
 
 bootstrap:
 	@test -n "$(ISO)" || (echo "Usage: make bootstrap ISO=/path/to/SSBM.iso" >&2; exit 2)
@@ -489,14 +494,23 @@ ppc: $(BINARY)
 
 native: $(NATIVE_BINARY)
 
-python-library: $(PYTHON_LIBRARY)
+# Source builds can train on local game data. Wheels are built before
+# extraction and may target instructions the build host cannot execute.
+.PHONY: python-release python-shared python-wheel
+python-shared: $(PYTHON_LIBRARY)
+python-release: PYTHON_BUILD := $(BUILD_ROOT)/python-release
+python-library python-release python-wheel: strict-release-flags
+ifeq ($(MSL_GCC),13.3.0)
+ifneq ($(wildcard $(DATA)/manifest.json),)
+python-library python-release: MSL_AUTO_PROFILE := 1
+endif
+endif
+python-library python-release python-wheel:
+	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" \
+		$(if $(MSL_AUTO_PROFILE),msl-python-profile,python-shared) \
+		PYTHON_BUILD="$(PYTHON_BUILD)" NATIVE_BUILD="$(PYTHON_BUILD)/layout"
 
-.PHONY: python-release strict-release-flags
-python-release: strict-release-flags
-	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" python-library \
-		PYTHON_BUILD="$(BUILD_ROOT)/python-release" \
-		NATIVE_CFLAGS="$(NATIVE_RELEASE_CFLAGS)" NATIVE_RELEASE_PROFILE=1
-
+.PHONY: strict-release-flags
 strict-release-flags:
 	@case "$(NATIVE_RELEASE_CFLAGS) $(RELEASE_ARCH_FLAGS) $(NATIVE_LINK_FLAGS)" in \
 		*Ofast*|*fast-math*|*unsafe-math*|*finite-math*|*associative-math*|*reciprocal-math*|*fp-contract=fast*) \
@@ -507,15 +521,13 @@ strict-release-flags:
 
 native-release: strict-release-flags
 	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" native \
-		NATIVE_BUILD="$(NATIVE_RELEASE_BUILD)" \
-		NATIVE_CFLAGS="$(NATIVE_RELEASE_CFLAGS)" NATIVE_RELEASE_PROFILE=1
+		NATIVE_BUILD="$(NATIVE_RELEASE_BUILD)"
 
 # The replay benchmark is Linux/x86-specific; portable release validation only
 # needs the runtime binary above.
 native-release-benchmark: native-release
 	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" "$(NATIVE_RELEASE_REPLAY_BENCH)" \
-		NATIVE_BUILD="$(NATIVE_RELEASE_BUILD)" \
-		NATIVE_CFLAGS="$(NATIVE_RELEASE_CFLAGS)" NATIVE_RELEASE_PROFILE=1
+		NATIVE_BUILD="$(NATIVE_RELEASE_BUILD)"
 
 # Compile the pose evaluator in the test translation unit for access to
 # its private decoder. Link the remaining objects exactly once.
@@ -547,7 +559,7 @@ viewer:
 
 FORCE:
 
-$(PYTHON_BUILD)/compile-flags.stamp: NATIVE_FLAGS_SIGNATURE += |static-tls=$(MSL_STATIC_TLS)
+$(PYTHON_BUILD)/compile-flags.stamp: NATIVE_FLAGS_SIGNATURE += |$(PYTHON_CPPFLAGS)|$(SHARED_LIB_LINK_FLAGS)|$(MSL_GCC)|$(filter msl-python-profile,$(MAKECMDGOALS))
 $(NATIVE_FLAGS_STAMP) $(PYTHON_BUILD)/compile-flags.stamp: FORCE
 	@mkdir -p "$(@D)"
 	@printf '%s\n' '$(NATIVE_FLAGS_SIGNATURE)' > "$@.tmp"
@@ -782,10 +794,28 @@ $(NATIVE_BINARY): $(NATIVE_OBJS)
 	@mkdir -p "$(@D)"
 	@"$(HOST_CC)" $(NATIVE_EXE_LINK_FLAGS) $(NATIVE_LINK_FLAGS) $^ $(LDLIBS) -o "$@"
 
+ifeq ($(MAKECMDGOALS),msl-python-profile)
+# Training and final use share a private object tree. Publish only the
+# finished library, and skip both passes when all inputs are unchanged.
+.PHONY: msl-python-profile
+msl-python-profile: $(PYTHON_LIBRARY)
+msl_sources := find "$(CORE)" "$(ROOT)/tools/build" $(MSL_EXTENSION_DIR) \
+	-type f \( -name '*.c' -o -name '*.h' -o -name '*.inc' -o -name '*.def' \
+	-o -name '*.mk' -o -name '*.py' -o -name '*.json' \)
+$(PYTHON_BUILD)/compile-flags.stamp: NATIVE_FLAGS_SIGNATURE += |$(shell $(msl_sources) | LC_ALL=C sort | cksum)
+$(PYTHON_LIBRARY): MSL_PGO_TARGET := python-pgo
+$(PYTHON_LIBRARY): MSL_PGO_BUILD := $(PYTHON_BUILD)/profile
+$(PYTHON_LIBRARY): $(ROOT)/Makefile $(shell $(msl_sources)) $(DATA)/manifest.json \
+	$(PYTHON_BUILD)/compile-flags.stamp
+	+@$(msl_train_profile)
+	@cp "$(MSL_PGO_BUILD)/shared/libmelee_core.so" "$@.tmp"
+	@mv "$@.tmp" "$@"
+else
 $(PYTHON_LIBRARY): $(PYTHON_CORE_OBJS)
 	@mkdir -p "$(@D)"
 	@"$(HOST_CC)" $(SHARED_LIB_LINK_FLAGS) \
 		$^ $(LDLIBS) -o "$@"
+endif
 
 # The link embeds $(DATA) via --preload-file, so the packaged bundle goes
 # stale whenever the raw archives change; list them as prerequisites (the
@@ -965,7 +995,6 @@ subsystem-profile: BENCHMARK_RESIDENT_MATCHES=512
 subsystem-profile: data-check benchmark-prepare
 	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" \
 		NATIVE_BUILD="$(SUBSYSTEM_PROFILE_BUILD)" \
-		NATIVE_CFLAGS="$(NATIVE_RELEASE_CFLAGS)" NATIVE_RELEASE_PROFILE=1 \
 		NATIVE_SUBSYSTEM_PROFILE=1 "$(SUBSYSTEM_PROFILE_REPLAY_BENCH)"
 	@mkdir -p "$(SUBSYSTEM_PROFILE_BUILD)"
 	@taskset -c "$(BENCHMARK_CPU)" "$(SUBSYSTEM_PROFILE_REPLAY_BENCH)" \

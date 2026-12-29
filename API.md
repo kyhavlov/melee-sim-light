@@ -382,6 +382,11 @@ that directory are compiled. Use a separate build directory per extension
 and rebuild against the same source revision. This interface follows the
 internal match layout and is outside the public binary ABI.
 
+If your extension exports its own entry points that call internal simulator
+code, include `runtime/context.h` and start each with `MSL_RUNTIME_ENTRY();`.
+This binds the thread's gameplay context for the call and restores the caller's
+register on return. Hooks invoked by the simulator already run in that scope.
+
 Keep persistent state in `MslExtensionState`. It is copied, saved and
 restored with the match. Use `MslResetState` for values that must survive a
 reset, including when two lanes share the same initial configuration.

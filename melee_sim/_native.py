@@ -30,6 +30,13 @@ def _library_path() -> Path:
         return Path(override).expanduser().resolve()
     bundled = Path(__file__).with_name("libmelee_core.so")
     if bundled.is_file():
+        selector = bundled.with_name("libmsl_cpu.so")
+        if selector.is_file():
+            level = ctypes.CDLL(str(selector)).msl_cpu_level()
+            if not level:
+                raise NativeError("The x86-64 simulator requires FMA support.")
+            if level in (3, 4):
+                return bundled.with_name(f"libmelee_core_v{level}.so")
         return bundled
     checkout = Path(__file__).resolve().parents[1]
     built = checkout / "build/melee_core/python/libmelee_core.so"

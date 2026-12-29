@@ -214,7 +214,7 @@ bool mpLib_LineBroadphase(float left, float bottom, float right, float top,
 #ifdef MSL_CORE_CONTEXT_IMPLEMENTATION
 #define mpLib_80458868 (msl_core_mp_collision_boxes())
 #else
-#define mpLib_80458868 (msl_core_context_mp_collision_boxes)
+#define mpLib_80458868 (msl_bound.mp_collision_boxes)
 #endif
 #else
 /* 458868 */ extern mpCollisionBox mpLib_80458868[2];

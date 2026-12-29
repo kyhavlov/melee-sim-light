@@ -57,7 +57,7 @@ typedef struct HSD_ObjAllocContext {
 
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
 #include <runtime/context.h>
-#define msl_core_objalloc_context() (msl_core_context_objalloc)
+#define msl_core_objalloc_context() (msl_bound.objalloc)
 #else
 HSD_ObjAllocContext* msl_core_objalloc_context(void);
 #endif

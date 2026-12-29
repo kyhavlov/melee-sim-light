@@ -33,7 +33,7 @@ void msl_ft_data_bind_motion_programs(void);
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
 #include <runtime/context.h>
 #define msl_core_fighter_costume_lists()                                      \
-    ((struct UnkCostumeList*) msl_core_context_fighter_costume_lists)
+    ((struct UnkCostumeList*) msl_bound.fighter_costume_lists)
 #else
 struct UnkCostumeList* msl_core_fighter_costume_lists(void);
 #endif
@@ -47,7 +47,7 @@ struct UnkCostumeList* msl_core_fighter_costume_lists(void);
 #include <runtime/context.h>
 #define msl_core_fighter_animation_data()                                     \
     ((struct ftData_UnkCountStruct*)                                          \
-         msl_core_context_fighter_animation_data)
+         msl_bound.fighter_animation_data)
 #else
 struct ftData_UnkCountStruct* msl_core_fighter_animation_data(void);
 #endif

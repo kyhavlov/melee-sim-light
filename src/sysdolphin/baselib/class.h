@@ -71,7 +71,7 @@ typedef struct HSD_ClassContext {
 
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
 #include <runtime/context.h>
-#define msl_core_class_context() (msl_core_context_class)
+#define msl_core_class_context() (msl_bound.class_state)
 #else
 HSD_ClassContext* msl_core_class_context(void);
 #endif

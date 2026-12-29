@@ -18,6 +18,7 @@
 #include "platform/slippi.h"
 #include "pl/player.h"
 #include "runtime/camera.h"
+#include "runtime/context.h"
 #include "sc/types.h"
 
 #include <math.h>
@@ -34,15 +35,14 @@ extern void msl_camera_get_render_transform(Vec3* position, Vec3* interest,
                                             float* fov);
 extern void msl_camera_get_deadup_render_transform(Vec3* position,
                                                    Vec3* interest, float* fov);
-static _Thread_local MslCoreCameraState* msl_bound_camera_state;
 
 #define msl_vanilla_magnify_offscreen \
-    (msl_bound_camera_state->vanilla_magnify_offscreen)
+    (msl_bound.camera->vanilla_magnify_offscreen)
 
 const Vec3* msl_camera_local_rays(const Vec3* forward, float half_fov,
                                   float aspect)
 {
-    MslCoreCameraState* state = msl_bound_camera_state;
+    MslCoreCameraState* state = msl_bound.camera;
     if (!state->msl_rays_valid ||
         memcmp(&half_fov, &state->msl_half_fov, sizeof(float)) ||
         memcmp(&aspect, &state->msl_aspect, sizeof(float))) {
@@ -66,7 +66,7 @@ const Vec3* msl_camera_local_rays(const Vec3* forward, float half_fov,
 
 void msl_camera_state_bind(MslCoreCameraState* state)
 {
-    msl_bound_camera_state = state;
+    msl_bound.camera = state;
 }
 
 void msl_camera_state_init(MslCoreCameraState* state)

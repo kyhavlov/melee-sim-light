@@ -34,54 +34,94 @@ typedef struct HSD_GObj HSD_GObj;
 void msl_core_bind_game_data(MslCoreGameData* game_data);
 void msl_core_bind_match(MslCoreMatch* match);
 
+// Source callbacks access the current match through retail globals. Keep
+// their bindings together. The pointers change on a match switch, but the
+// address of this thread's binding table stays fixed throughout a batch.
+typedef struct MslBindings {
+    MslCoreMatch* match;
+    const MslCoreGameData* game_data;
+    HSD_RandomContext* random;
+    HSD_ObjAllocContext* objalloc;
+    HSD_GObjContext* gobj;
+    HSD_ClassContext* class_state;
+    HSD_IDContext* id;
+    HSD_AObjContext* aobj;
+    MslMemoryContext* memory;
+    MslMemoryContext* game_memory;
+    MslFileContext* files;
+    MslSourceGameData* source_game_data;
+    MslSourceMatchState* source_match_state;
+    StageInfo* stage;
+    int* mp_collision_epoch;
+    mpCollisionBox* mp_collision_boxes;
+    struct mpIsland_80458E88_t* mp_island_root;
+    void** fighter_common_data;
+    MslItemGameData* item_game_data;
+    MslItemState* item_state;
+    HSD_PadStatus* pad_master;
+    HSD_PadStatus* pad_game;
+    HSD_PadStatus* pad_copy;
+    MslFtDeviceState* ft_device;
+    MslFtCollState* ft_coll;
+    MslFtAnimScratch* ft_anim;
+    MslFighterPose* fighter_pose;
+    const MslFighterPosePrograms* fighter_pose_programs;
+    MslGroundState* ground;
+    void* ground_stage_positions;
+    void* player_common_ref;
+    void* fighter_data_list;
+    void* fighter_state;
+    int* fighter_reference_counts;
+    void* fighter_costume_lists;
+    void* fighter_animation_data;
+    void* kirby_copy;
+    void* kirby_costume_hat_table;
+    struct MslCoreMatchRules* rules;
+    struct MslCoreCameraState* camera;
+    struct MslCoreSlippiState* slippi;
+    const struct MslCoreEffectData* effect_data;
+    struct MslCoreEffectState* effect_state;
 #ifdef MSL_CORE_NATIVE
-// The hosted source port rebinds these once at each match entry. Imported
-// gameplay otherwise reached tiny out-of-line accessors tens of millions of
-// times per benchmark sample merely to recover retail-global owners. Publish
-// the already-bound TLS pointers so hot translation units read the owner
-// directly; the accessor symbols remain available to implementation and
-// external code.
-extern _Thread_local MslCoreMatch* msl_core_context_match;
-extern _Thread_local const MslCoreGameData* msl_core_context_game_data;
-extern _Thread_local HSD_RandomContext* msl_core_context_random;
-extern _Thread_local HSD_ObjAllocContext* msl_core_context_objalloc;
-extern _Thread_local HSD_GObjContext* msl_core_context_gobj;
-extern _Thread_local HSD_ClassContext* msl_core_context_class;
-extern _Thread_local HSD_IDContext* msl_core_context_id;
-extern _Thread_local HSD_AObjContext* msl_core_context_aobj;
-extern _Thread_local MslMemoryContext* msl_core_context_memory;
-extern _Thread_local MslMemoryContext* msl_core_context_game_memory;
-extern _Thread_local MslFileContext* msl_core_context_files;
-extern _Thread_local MslSourceGameData* msl_core_context_source_game_data;
-extern _Thread_local MslSourceMatchState* msl_core_context_source_match_state;
-extern _Thread_local StageInfo* msl_core_context_stage_info;
-extern _Thread_local int* msl_core_context_mp_collision_epoch;
-extern _Thread_local mpCollisionBox* msl_core_context_mp_collision_boxes;
-extern _Thread_local struct mpIsland_80458E88_t*
-    msl_core_context_mp_island_root;
-extern _Thread_local void** msl_core_context_fighter_common_data;
-extern _Thread_local MslItemGameData* msl_core_context_item_game_data;
-extern _Thread_local MslItemState* msl_core_context_item_state;
-extern _Thread_local HSD_PadStatus* msl_core_context_pad_master;
-extern _Thread_local HSD_PadStatus* msl_core_context_pad_game;
-extern _Thread_local HSD_PadStatus* msl_core_context_pad_copy;
-extern _Thread_local MslFtDeviceState* msl_core_context_ft_device;
-extern _Thread_local MslFtCollState* msl_core_context_ft_coll;
-extern _Thread_local MslFtAnimScratch* msl_core_context_ft_anim;
-extern _Thread_local MslFighterPose* msl_context_fighter_pose;
-extern _Thread_local const MslFighterPosePrograms*
-    msl_context_fighter_pose_programs;
-extern _Thread_local MslGroundState* msl_core_context_ground;
-extern _Thread_local void* msl_core_context_ground_stage_positions;
-extern _Thread_local void* msl_core_context_player_common_ref;
-extern _Thread_local void* msl_core_context_fighter_data_list;
-extern _Thread_local void* msl_core_context_fighter_state;
-extern _Thread_local int* msl_core_context_fighter_reference_counts;
-extern _Thread_local void* msl_core_context_fighter_costume_lists;
-extern _Thread_local void* msl_core_context_fighter_animation_data;
-extern _Thread_local void* msl_context_kirby_copy;
-extern _Thread_local void* msl_context_kirby_costume_hat_table;
-extern _Thread_local MslNativeDatContext* msl_core_context_native_dat;
+    MslNativeDatContext* native_dat;
+#endif
+} MslBindings;
+
+extern _Thread_local MslBindings msl_thread_bindings;
+
+#ifdef MSL_CONTEXT_REGISTER
+#include <stdint.h>
+
+// Shared ELF builds reserve r15 in every simulator and extension unit.
+// Resolve dynamic TLS once on entry instead of calling __tls_get_addr at
+// every use. r15 is callee-saved under SysV. Restore the caller's value on
+// every return path, including nested public calls and validation failures.
+static inline MslBindings* msl_current_bindings(void)
+{
+    register MslBindings* bindings __asm__("r15");
+    __asm__ volatile("" : "=r"(bindings));
+    return bindings;
+}
+
+static inline void msl_context_leave(uintptr_t* previous)
+{
+    __asm__ volatile("movq %0, %%r15" : : "r"(*previous) : "memory");
+}
+
+static inline uintptr_t msl_context_enter(void)
+{
+    uintptr_t previous;
+    __asm__ volatile("movq %%r15, %0\n\tmovq %1, %%r15"
+                     : "=&r"(previous) : "r"(&msl_thread_bindings) : "memory");
+    return previous;
+}
+
+#define MSL_RUNTIME_ENTRY()                                                   \
+    uintptr_t msl_saved_register __attribute__((cleanup(msl_context_leave))) = \
+        msl_context_enter()
+#define msl_bound (*msl_current_bindings())
+#else
+#define MSL_RUNTIME_ENTRY() ((void) 0)
+#define msl_bound msl_thread_bindings
 #endif
 
 MslCoreMatch* msl_core_active_match(void);
@@ -111,20 +151,20 @@ void msl_core_peach_turnip_owner_set(Item* item, HSD_GObj* owner);
 #endif
 
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
-#define msl_core_active_match() (msl_core_context_match)
-#define msl_core_try_active_match() (msl_core_context_match)
-#define msl_core_memory_context() (msl_core_context_memory)
-#define msl_core_game_memory_context() (msl_core_context_game_memory)
-#define msl_core_file_context() (msl_core_context_files)
-#define msl_core_source_game_data() (msl_core_context_source_game_data)
-#define msl_core_source_match_state() (msl_core_context_source_match_state)
-#define msl_core_native_dat_context() (msl_core_context_native_dat)
-#define msl_core_ft_coll_state() (msl_core_context_ft_coll)
-#define msl_core_ft_anim_scratch() (msl_core_context_ft_anim)
-#define msl_fighter_pose() (msl_context_fighter_pose)
-#define msl_core_ground_state() (msl_core_context_ground)
+#define msl_core_active_match() (msl_bound.match)
+#define msl_core_try_active_match() (msl_bound.match)
+#define msl_core_memory_context() (msl_bound.memory)
+#define msl_core_game_memory_context() (msl_bound.game_memory)
+#define msl_core_file_context() (msl_bound.files)
+#define msl_core_source_game_data() (msl_bound.source_game_data)
+#define msl_core_source_match_state() (msl_bound.source_match_state)
+#define msl_core_native_dat_context() (msl_bound.native_dat)
+#define msl_core_ft_coll_state() (msl_bound.ft_coll)
+#define msl_core_ft_anim_scratch() (msl_bound.ft_anim)
+#define msl_fighter_pose() (msl_bound.fighter_pose)
+#define msl_core_ground_state() (msl_bound.ground)
 #define msl_core_ground_stage_positions()                                      \
-    (msl_core_context_ground_stage_positions)
+    (msl_bound.ground_stage_positions)
 #endif
 
 #endif

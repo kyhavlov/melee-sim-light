@@ -26,7 +26,7 @@ typedef struct MslFtDeviceState {
 
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
 #include <runtime/context.h>
-#define msl_core_ft_device_state() (msl_core_context_ft_device)
+#define msl_core_ft_device_state() (msl_bound.ft_device)
 #else
 MslFtDeviceState* msl_core_ft_device_state(void);
 #endif

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -27,22 +29,41 @@ class NativeWheel(bdist_wheel):
 
 class BuildPythonApi(build_py):
     def run(self) -> None:
+        super().run()
+        package = Path(self.build_lib) / "melee_sim"
+        package.mkdir(parents=True, exist_ok=True)
+        self.build_library(package, "", "")
+        if sys.platform == "linux" and platform.machine() == "x86_64":
+            # Wheels can be cached and reused on other CPUs. Build the
+            # selector with the same compiler, without host-specific flags.
+            compiler = os.environ.get("HOST_CC", "gcc")
+            selector = package / "libmsl_cpu.so"
+            subprocess.run(
+                [compiler, "-O2", "-fPIC", "-shared", "tools/build/cpu.c", "-o", str(selector)],
+                cwd=ROOT, check=True,
+            )
+            for level in (3, 4):
+                self.build_library(package, f"_v{level}", f"-march=x86-64-v{level}")
+
+    def build_library(self, package: Path, suffix: str, arch: str) -> None:
+        root = ROOT / "build/melee_core" / ("wheel" + suffix)
+        jobs = [] if "MAKEFLAGS" in os.environ else [f"-j{min(8, os.cpu_count() or 1)}"]
         subprocess.run(
-            ["make", "--no-print-directory", "python-library", f"PY={sys.executable}"],
+            ["make", "--no-print-directory", *jobs, "python-wheel",
+             f"PY={sys.executable}", f"BUILD_ROOT={root}",
+             f"RELEASE_ARCH_FLAGS={arch}"],
             cwd=ROOT,
             check=True,
         )
-        super().run()
-        destination = Path(self.build_lib) / "melee_sim" / "libmelee_core.so"
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "build/melee_core/python/libmelee_core.so", destination)
+        destination = package / f"libmelee_core{suffix}.so"
+        shutil.copy2(root / "python/libmelee_core.so", destination)
         # Keep debug information in the build tree, outside the installed package.
         subprocess.run(["strip", "-S", str(destination)], check=True)
 
 
 setup(
     packages=find_packages(include=("melee_sim", "tools", "tools.data")),
-    package_data={"melee_sim": ["libmelee_core.so"]},
+    package_data={"melee_sim": ["libmelee_core*.so", "libmsl_cpu.so"]},
     include_package_data=False,
     distclass=NativeDistribution,
     cmdclass={"build_py": BuildPythonApi, "bdist_wheel": NativeWheel},

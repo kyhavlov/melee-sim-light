@@ -128,7 +128,7 @@
 #ifdef MSL_CORE_CONTEXT_IMPLEMENTATION
 #define mpColl_804D64AC (*msl_core_mp_collision_epoch_ref())
 #else
-#define mpColl_804D64AC (*msl_core_context_mp_collision_epoch)
+#define mpColl_804D64AC (*msl_bound.mp_collision_epoch)
 #endif
 #else
 /* 4D64AC */ extern int mpColl_804D64AC;

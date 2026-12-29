@@ -53,12 +53,12 @@ u32 msl_hsd_id_from_pointer(const void* pointer)
     if (pointer == NULL) {
         return 0;
     }
-    if (msl_core_context_native_dat != NULL &&
-        msl_core_context_native_dat->arena != NULL)
+    if (msl_bound.native_dat != NULL &&
+        msl_bound.native_dat->arena != NULL)
     {
-        begin = (uintptr_t) msl_core_context_native_dat->arena;
+        begin = (uintptr_t) msl_bound.native_dat->arena;
         if (value >= begin &&
-            value - begin < msl_core_context_native_dat->arena_used)
+            value - begin < msl_bound.native_dat->arena_used)
         {
             if (value - begin > MSL_HSD_ID_OFFSET_MASK) {
                 fprintf(stderr, "native DAT HSD id exceeds its tagged range\n");
@@ -67,12 +67,12 @@ u32 msl_hsd_id_from_pointer(const void* pointer)
             return MSL_HSD_ID_NATIVE_DAT | (u32) (value - begin);
         }
     }
-    if (msl_core_context_match != NULL &&
-        msl_core_context_memory != NULL &&
-        msl_core_context_memory->arena != NULL)
+    if (msl_bound.match != NULL &&
+        msl_bound.memory != NULL &&
+        msl_bound.memory->arena != NULL)
     {
-        begin = (uintptr_t) msl_core_context_memory->arena;
-        if (value >= begin && value - begin < msl_core_context_memory->used) {
+        begin = (uintptr_t) msl_bound.memory->arena;
+        if (value >= begin && value - begin < msl_bound.memory->used) {
             if (value - begin > MSL_HSD_ID_OFFSET_MASK) {
                 fprintf(stderr, "Match HSD id exceeds its tagged range\n");
                 abort();
@@ -110,14 +110,14 @@ void* msl_hsd_native_dat_pointer_from_id(u32 id)
         return NULL;
     }
     if ((id & MSL_HSD_ID_REGION_MASK) != MSL_HSD_ID_NATIVE_DAT ||
-        msl_core_context_native_dat == NULL ||
-        msl_core_context_native_dat->arena == NULL ||
-        offset >= msl_core_context_native_dat->arena_used)
+        msl_bound.native_dat == NULL ||
+        msl_bound.native_dat->arena == NULL ||
+        offset >= msl_bound.native_dat->arena_used)
     {
         fprintf(stderr, "invalid native DAT HSD pointer id %08x\n", id);
         abort();
     }
-    return msl_core_context_native_dat->arena + offset;
+    return msl_bound.native_dat->arena + offset;
 }
 #endif
 

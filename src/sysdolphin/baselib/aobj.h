@@ -76,7 +76,7 @@ typedef struct HSD_AObjContext {
 
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
 #include <runtime/context.h>
-#define msl_core_aobj_context() (msl_core_context_aobj)
+#define msl_core_aobj_context() (msl_bound.aobj)
 #else
 HSD_AObjContext* msl_core_aobj_context(void);
 #endif

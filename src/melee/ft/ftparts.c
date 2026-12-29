@@ -1166,7 +1166,7 @@ u32 ftParts_8007506C(enum FighterKind ftkind, int part)
 {
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM)
     if ((u32) ftkind < FTKIND_MAX && (u32) part <= UINT8_MAX) {
-        return msl_core_context_source_game_data->fighter
+        return msl_bound.source_game_data->fighter
             .part_flags[ftkind][part];
     }
     return 0;

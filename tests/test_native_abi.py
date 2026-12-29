@@ -1,6 +1,7 @@
 """Reject stale native libraries before exposing any array-based API."""
 
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,6 +19,37 @@ class NativeAbiTest(unittest.TestCase):
 
     def test_current_library_reports_matching_abi(self):
         self.assertEqual(_native.library().msl_abi_version(), _native.ABI_VERSION)
+
+    @unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
+                         'requires the x86-64 SysV ABI')
+    def test_shared_calls_preserve_caller_registers(self):
+        root = Path(__file__).resolve().parents[1]
+        library = _native.library()._name
+        with tempfile.TemporaryDirectory() as folder:
+            client = Path(folder) / 'shared-entry'
+            subprocess.run(['cc', '-O2', '-I', root / 'src',
+                            root / 'tests/melee_core/shared_entry.c', library, '-o', client],
+                           check=True)
+            subprocess.run([client, os.environ.get('MSL_DATA_DIR', 'data')], check=True)
+
+    def test_wheel_uses_best_supported_library(self):
+        with tempfile.TemporaryDirectory() as folder, \
+             mock.patch.object(_native, '__file__', str(Path(folder) / '_native.py')), \
+             mock.patch.dict(os.environ, MSL_CORE_LIBRARY=''), \
+             mock.patch.object(_native.ctypes, 'CDLL') as load:
+            bundled = Path(folder) / 'libmelee_core.so'
+            bundled.touch()
+            self.assertEqual(_native._library_path(), bundled)
+            load.assert_not_called()
+            (Path(folder) / 'libmsl_cpu.so').touch()
+            for level, suffix in ((1, ''), (3, '_v3'), (4, '_v4')):
+                load.return_value.msl_cpu_level.return_value = level
+                self.assertEqual(_native._library_path().name, f'libmelee_core{suffix}.so')
+            load.return_value.msl_cpu_level.return_value = 0
+            with self.assertRaisesRegex(_native.NativeError, 'FMA'):
+                _native._library_path()
+            with mock.patch.dict(os.environ, MSL_CORE_LIBRARY=str(bundled)):
+                self.assertEqual(_native._library_path(), bundled)
 
     @unittest.skipUnless(sys.platform == 'linux' and shutil.which('objcopy'),
                          'requires ELF and binutils')

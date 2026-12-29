@@ -155,7 +155,7 @@ typedef struct HSD_GObjContext {
 
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
 #include <runtime/context.h>
-#define msl_core_gobj_context() (msl_core_context_gobj)
+#define msl_core_gobj_context() (msl_bound.gobj)
 #else
 HSD_GObjContext* msl_core_gobj_context(void);
 #endif

@@ -26,17 +26,21 @@ replay limitations rather than missing gameplay mechanics.
 
 | Build | Matches | 1 frame per call | 16 frames per call |
 | --- | ---: | ---: | ---: |
-| Release | 256 | 137,295 | 193,196 |
-| Release | 512 | 126,265 | 179,780 |
-| Profile-guided | 256 | 147,367 | 217,525 |
-| Profile-guided | 512 | 135,159 | 201,618 |
+| Installed wheel | 256 | 148,809 | 209,892 |
+| Installed wheel | 512 | 136,627 | 193,982 |
+| Local build | 256 | 151,156 | 219,717 |
+| Local build | 512 | 137,509 | 200,799 |
+
+Both builds select optimizations automatically. The local build also uses
+profile-guided optimization with extracted game data.
 
 When inputs are known ahead of time, `step_window(16)` writes all 16 frames
 in one call. Both columns include observations and terminal flags.
 
 ## Quick Start
 
-You'll need Python 3.11 or newer, GCC, GNU Make, and binutils.
+You'll need Python 3.11 or newer, GCC, GNU Make, and binutils. On Linux
+x86-64, use GCC 11 or newer and a CPU with FMA support.
 
 Install directly from GitHub in your Python project:
 

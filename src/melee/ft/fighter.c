@@ -255,7 +255,7 @@ void Fighter_LoadCommonData(void)
     memcpy(msl_core_fighter_common_data(), pData, sizeof(void*) * 23);
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM)
     {
-        MslSourceGameData* source = msl_core_context_source_game_data;
+        MslSourceGameData* source = msl_bound.source_game_data;
         int kind;
 
         for (kind = 0; kind < FTKIND_MAX; ++kind) {

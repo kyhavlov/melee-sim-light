@@ -4,14 +4,16 @@
 
 AMD Ryzen 9 9950X3D, CPU 7 on the 96 MiB V-cache CCD, performance governor,
 Linux x86-64, GCC 13.3.0. Each cell is the median of five runs in match-frames
-per second. Both builds use host-specific instructions, including AVX-512 here.
+per second. The benchmark calls the same public C API through each shared
+library. The installed wheel selected x86-64-v4 on this host. The checkout
+build used the local CPU and automatic profile-guided optimization.
 
 | Build | Matches | 1 frame per call | 16 frames per call |
 | --- | ---: | ---: | ---: |
-| Release | 256 | 137,295 | 193,196 |
-| Release | 512 | 126,265 | 179,780 |
-| Profile-guided | 256 | 147,367 | 217,525 |
-| Profile-guided | 512 | 135,159 | 201,618 |
+| Installed wheel | 256 | 148,809 | 209,892 |
+| Installed wheel | 512 | 136,627 | 193,982 |
+| Local build | 256 | 151,156 | 219,717 |
+| Local build | 512 | 137,509 | 200,799 |
 
 For each batch size, select evenly spaced games from the 528 human input
 tapes. Reset two independent batches to the same public match configurations.
@@ -19,16 +21,21 @@ Run 12 warmup windows, then 70 timed windows of 16 frames each. Alternate
 which batch runs first and compare every observation and terminal byte outside
 the timer. The scalar batch makes 16 calls per window. Neither batch reached
 a terminal in these prefixes. Inputs, initialization, Python and policy inference
-are outside the timer. Digests including warmup were `f8bb9ecbb8356f09` at 256
-and `b6a6fa3612f57aa5` at 512 across both builds.
+are outside the timer. Digests including warmup were `41451cdf6d8e08f5` at 256
+and `66edaaa7191e53c5` at 512 across both builds.
 
 ```sh
-make -j12 native-release-benchmark native-pgo
+make -j12 native-release-benchmark python-library
 make benchmark-prepare
+uv build --wheel
+tmp=$(mktemp -d)
+uv venv "$tmp/venv"
+uv pip install --python "$tmp/venv/bin/python" dist/*.whl
+wheel=$(cd "$tmp" && venv/bin/python -I -c 'from melee_sim import _native; print(_native.library()._name)')
 for n in 256 512; do
-  for build in native-release native-pgo; do
-    taskset -c 7 build/melee_core/$build/replay-bench data/raw \
-      build/melee_core/benchmark/cases.tsv --public-window 16 "$n"
+  for lib in "$wheel" build/melee_core/python/libmelee_core.so; do
+    taskset -c 7 build/melee_core/native-release/replay-bench data/raw \
+      build/melee_core/benchmark/cases.tsv --public-window 16 "$n" "$lib"
   done
 done
 ```
@@ -38,60 +45,23 @@ runs with more than 0.5% off-CPU time in either mode, sibling load over
 5%, or other load above six cores (three if more than one shares the CCD).
 The older internal benchmark below has a different startup and reset schedule.
 
-## Building for throughput
+## Build selection
 
-`make -j12 python-release` builds the shared library with the standard release
-profile. Set `MSL_CORE_LIBRARY=$PWD/build/melee_core/python-release/libmelee_core.so`
-in the Python process's environment. Local development builds and packaged
-libraries keep their portable defaults.
+Linux x86-64 wheels contain FMA, x86-64-v3 and x86-64-v4 libraries. Python
+selects the highest supported level once, before loading the simulator.
+An explicit `MSL_CORE_LIBRARY` path takes precedence.
 
-The optional `native-pgo` and `python-pgo` targets train GCC on generated
-inputs across the roster. They require extracted data, Linux x86-64 and
-GCC 13.3.0. Each target builds twice in a separate directory and uses
-selective link-time optimization. Leave the arithmetic and translation-unit
-exclusions in `tools/build/profile.mk` intact. Rebuild on the deployment CPU.
-For the profiled Python library use
+`make python-library` and `make python-release` build for the host CPU.
+On Linux x86-64 with GCC 13.3.0 and extracted game data, both automatically
+profile generated gameplay across the roster and all three player counts.
+The instrumented library stays in a private build directory. An unchanged
+build reuses the optimized library. Use the same binary for saving and
+restoring matches.
 
-```sh
-make -j12 python-pgo
-export MSL_CORE_LIBRARY="$PWD/build/melee_core/python-pgo/shared/libmelee_core.so"
-```
-
-### Shared library throughput
-
-On Linux x86-64, add `MSL_STATIC_TLS=1` to `python-release` or `python-pgo`
-to use faster access to thread-local state. Test the import in your worker
-process with its usual libraries loaded. If the loader reports insufficient
-static TLS space, rebuild without the option. Use the same binary for saving
-and restoring matches.
-
-Passing the library path after the match count loads it with `dlopen`.
-The benchmark calls its C API directly and checks every output row. On the
-host and workload above, the medians of four alternating runs per build
-at 256 matches were as follows, in match-frames per second.
-
-| Library | 1 frame per call | 16 frames per call |
-| --- | ---: | ---: |
-| Release | 130,843 | 177,669 |
-| Release, static TLS | 141,286 | 196,777 |
-| Profile-guided | 143,851 | 204,010 |
-| Profile-guided, static TLS | 150,287 | 220,032 |
-
-All four builds produced digest `41451cdf6d8e08f5` with the ABI 6 observation.
-
-```sh
-make -j12 native-release-benchmark
-make benchmark-prepare
-for tls in 0 1; do
-  root="$PWD/build/shared-$tls"
-  make -j12 python-release python-pgo BUILD_ROOT="$root" MSL_STATIC_TLS="$tls"
-  for lib in python-release python-pgo/shared; do
-    taskset -c 7 build/melee_core/native-release/replay-bench data/raw \
-      build/melee_core/benchmark/cases.tsv --public-window 16 256 \
-      "$root/$lib/libmelee_core.so"
-  done
-done
-```
+For standalone measurements, `native-release-benchmark` and `native-pgo`
+produce `replay-bench` under `build/melee_core/native-release` and
+`build/melee_core/native-pgo` respectively. Omit the final library argument
+to benchmark their linked implementations.
 
 ### Additional checks
 

@@ -249,7 +249,7 @@ struct Fighter_804D652C_t {
 // refs/melee/src/melee/ft/fighter.c::Fighter_LoadCommonData
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
 #include <runtime/context.h>
-#define msl_core_fighter_common_data() (msl_core_context_fighter_common_data)
+#define msl_core_fighter_common_data() (msl_bound.fighter_common_data)
 #else
 void** msl_core_fighter_common_data(void);
 #endif

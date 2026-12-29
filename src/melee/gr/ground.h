@@ -174,7 +174,7 @@ void msl_ground_refresh_static_joint(int empty_map, int map_id, int joint_id);
 #else
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
 #include <runtime/context.h>
-#define msl_core_stage_info() (msl_core_context_stage_info)
+#define msl_core_stage_info() (msl_bound.stage)
 #else
 StageInfo* msl_core_stage_info(void);
 #endif

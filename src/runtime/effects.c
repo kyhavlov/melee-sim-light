@@ -1,4 +1,5 @@
 #include "effects.h"
+#include "runtime/context.h"
 
 #include "cm/camera.h"
 #include "ef/efasync.h"
@@ -25,12 +26,9 @@
 #include "platform/native_dat.h"
 #endif
 
-static _Thread_local const MslCoreEffectData* msl_bound_effect_data;
-static _Thread_local MslCoreEffectState* msl_bound_effect_state;
-
-#define msl_effect_banks (msl_bound_effect_data->banks)
-#define msl_effect_nodes (msl_bound_effect_state->nodes)
-#define msl_effect_free (msl_bound_effect_state->free)
+#define msl_effect_banks (msl_bound.effect_data->banks)
+#define msl_effect_nodes (msl_bound.effect_state->nodes)
+#define msl_effect_free (msl_bound.effect_state->free)
 
 static void msl_effect_consume_bank_command(
     const MslCoreEffectGeneratorBank* data, int index);
@@ -38,7 +36,7 @@ static void msl_effect_consume_bank_command(
 static void msl_effect_record_model_generator(int link_no, int bank,
                                               int gfx_id, HSD_JObj* jobj)
 {
-    MslCoreEffectData* data = (MslCoreEffectData*) msl_bound_effect_data;
+    MslCoreEffectData* data = (MslCoreEffectData*) msl_bound.effect_data;
     MslCoreEffectModelStart* start;
     int index;
 
@@ -169,8 +167,8 @@ static void msl_effect_load_bank(MslCoreEffectData* data, int bank,
 void msl_effect_projection_bind(const MslCoreEffectData* data,
                                 MslCoreEffectState* state)
 {
-    msl_bound_effect_data = data;
-    msl_bound_effect_state = state;
+    msl_bound.effect_data = data;
+    msl_bound.effect_state = state;
 }
 
 void msl_effect_game_data_init(MslCoreEffectData* data)
@@ -310,12 +308,12 @@ int msl_effect_load_stage_bank(MslCoreEffectData* data,
 static void msl_effect_match_dptcl(int link_no, int bank, int gfx_id,
                                    HSD_JObj* jobj)
 {
-    if (bank != 0x1E || msl_bound_effect_state == NULL) {
+    if (bank != 0x1E || msl_bound.effect_state == NULL) {
         return;
     }
 #ifdef MSL_CORE_NATIVE
     msl_effect_consume_bank_command(
-        &msl_bound_effect_data->stage_banks[stage_info.internal_stage_id],
+        &msl_bound.effect_data->stage_banks[stage_info.internal_stage_id],
         gfx_id);
 #else
     MslCoreEffectGeneratorBank data;
@@ -361,7 +359,7 @@ u32 msl_effect_queue_used(void)
 {
     u32 free_count = 0;
     const MslCoreEffectQueueNode* node;
-    if (msl_bound_effect_state == NULL) {
+    if (msl_bound.effect_state == NULL) {
         return 0;
     }
     for (node = msl_effect_free; node != NULL; node = node->next) {
@@ -375,7 +373,7 @@ void msl_effect_queue_dump(void)
     u8 is_free[MSL_CORE_EFFECT_QUEUE_CAPACITY] = {0};
     const MslCoreEffectQueueNode* node;
     int i;
-    if (msl_bound_effect_state == NULL) {
+    if (msl_bound.effect_state == NULL) {
         return;
     }
     for (node = msl_effect_free; node != NULL; node = node->next) {
@@ -455,7 +453,7 @@ static void msl_effect_consume_common_model_start(int model_id)
     {
         return;
     }
-    start = &msl_bound_effect_data->common_model_start[model_id];
+    start = &msl_bound.effect_data->common_model_start[model_id];
     for (i = 0; i < start->count; ++i) {
         msl_effect_consume_generator_rng(start->generator_ids[i]);
     }
@@ -492,8 +490,8 @@ static void msl_effect_spawn_common_model(HSD_GObj* parent, int model_id)
     // Their source lifetime affects deferred tip-hit credit when a freed
     // item slot is reused. Keep their allocation and priority-15 expiry.
     // refs/melee/src/melee/ef/{efasync.c::efAsync_Dispatch,eflib.c::efLib_Create}
-    if (lifetime != 0 && msl_bound_effect_state != NULL) {
-        MslCoreEffectModelSlot* slots = msl_bound_effect_state->model_slots;
+    if (lifetime != 0 && msl_bound.effect_state != NULL) {
+        MslCoreEffectModelSlot* slots = msl_bound.effect_state->model_slots;
         MslCoreEffectModelSlot* slot = slots;
         while (slot != slots + MSL_CORE_EFFECT_MODEL_SLOT_CAPACITY &&
                slot->lifetime != 0)

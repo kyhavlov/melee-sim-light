@@ -52,9 +52,9 @@
 #if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_CONTEXT_IMPLEMENTATION)
 #include <runtime/context.h>
 #define msl_kirby_copy_table()                                           \
-    ((struct ft_80459B88_t*) msl_context_kirby_copy)
+    ((struct ft_80459B88_t*) msl_bound.kirby_copy)
 #define msl_kirby_costume_hat_table()                                    \
-    ((void**) msl_context_kirby_costume_hat_table)
+    ((void**) msl_bound.kirby_costume_hat_table)
 #else
 struct ft_80459B88_t* msl_kirby_copy_table(void);
 void** msl_kirby_costume_hat_table(void);

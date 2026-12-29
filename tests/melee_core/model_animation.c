@@ -37,7 +37,7 @@ static int msl_test_sample_publication(MslFighterPose* pose)
         0x3A831270, 0xBA83126F, 0x7F800000, 0xFF800000,
         0x7FC12345, 0xFFA12345, 0x3F800000, 0xBF800000,
     };
-    const MslFighterPosePrograms* saved = msl_context_fighter_pose_programs;
+    const MslFighterPosePrograms* saved = msl_bound.fighter_pose_programs;
     MslFighterPoseProgramNode program_node = { 0 };
     MslFighterPosePrograms programs = { 0 };
     HSD_JObj joint = { 0 };
@@ -61,7 +61,7 @@ static int msl_test_sample_publication(MslFighterPose* pose)
     programs.values = values;
     program_node.frame_value_offset = 2;
     program_node.sample_count = 1;
-    msl_context_fighter_pose_programs = &programs;
+    msl_bound.fighter_pose_programs = &programs;
     msl_fighter_pose_register_tree(&joint);
     node = &pose->joints[base];
     for (subset = 1; subset < 512; ++subset) {
@@ -168,7 +168,7 @@ static int msl_test_sample_publication(MslFighterPose* pose)
         }
     }
     pose->joint_count = base;
-    msl_context_fighter_pose_programs = saved;
+    msl_bound.fighter_pose_programs = saved;
     return 0;
 }
 

@@ -15,7 +15,7 @@
 #include <runtime/source_state.h>
 
 #ifdef MSL_CORE_NATIVE
-#define mpIsland_80458E88 (*msl_core_context_mp_island_root)
+#define mpIsland_80458E88 (*msl_bound.mp_island_root)
 #else
 #define mpIsland_80458E88 (*msl_core_mp_island_root())
 #endif

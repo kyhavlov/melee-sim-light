@@ -47,7 +47,7 @@ static bool is_attached(const MslFighterPoseJoint* node)
 #ifdef MSL_CORE_NATIVE
 static const MslFighterPosePrograms* active_programs(void)
 {
-    return msl_context_fighter_pose_programs;
+    return msl_bound.fighter_pose_programs;
 }
 
 static uint16_t find_program(const FigaTree* tree)

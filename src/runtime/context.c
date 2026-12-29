@@ -5,47 +5,7 @@
 
 #include <stdlib.h>
 
-_Thread_local MslCoreMatch* msl_core_context_match;
-_Thread_local const MslCoreGameData* msl_core_context_game_data;
-_Thread_local HSD_RandomContext* msl_core_context_random;
-_Thread_local HSD_ObjAllocContext* msl_core_context_objalloc;
-_Thread_local HSD_GObjContext* msl_core_context_gobj;
-_Thread_local HSD_ClassContext* msl_core_context_class;
-_Thread_local HSD_IDContext* msl_core_context_id;
-_Thread_local HSD_AObjContext* msl_core_context_aobj;
-_Thread_local MslMemoryContext* msl_core_context_memory;
-_Thread_local MslMemoryContext* msl_core_context_game_memory;
-_Thread_local MslFileContext* msl_core_context_files;
-_Thread_local MslSourceGameData* msl_core_context_source_game_data;
-_Thread_local MslSourceMatchState* msl_core_context_source_match_state;
-_Thread_local StageInfo* msl_core_context_stage_info;
-_Thread_local int* msl_core_context_mp_collision_epoch;
-_Thread_local mpCollisionBox* msl_core_context_mp_collision_boxes;
-_Thread_local struct mpIsland_80458E88_t* msl_core_context_mp_island_root;
-_Thread_local void** msl_core_context_fighter_common_data;
-_Thread_local MslItemGameData* msl_core_context_item_game_data;
-_Thread_local MslItemState* msl_core_context_item_state;
-_Thread_local HSD_PadStatus* msl_core_context_pad_master;
-_Thread_local HSD_PadStatus* msl_core_context_pad_game;
-_Thread_local HSD_PadStatus* msl_core_context_pad_copy;
-_Thread_local MslFtDeviceState* msl_core_context_ft_device;
-_Thread_local MslFtCollState* msl_core_context_ft_coll;
-_Thread_local MslFtAnimScratch* msl_core_context_ft_anim;
-_Thread_local MslFighterPose* msl_context_fighter_pose;
-_Thread_local const MslFighterPosePrograms* msl_context_fighter_pose_programs;
-_Thread_local MslGroundState* msl_core_context_ground;
-_Thread_local void* msl_core_context_ground_stage_positions;
-_Thread_local void* msl_core_context_player_common_ref;
-_Thread_local void* msl_core_context_fighter_data_list;
-_Thread_local void* msl_core_context_fighter_state;
-_Thread_local int* msl_core_context_fighter_reference_counts;
-_Thread_local void* msl_core_context_fighter_costume_lists;
-_Thread_local void* msl_core_context_fighter_animation_data;
-_Thread_local void* msl_context_kirby_copy;
-_Thread_local void* msl_context_kirby_costume_hat_table;
-#ifdef MSL_CORE_NATIVE
-_Thread_local MslNativeDatContext* msl_core_context_native_dat;
-#endif
+_Thread_local MslBindings msl_thread_bindings;
 
 #if MSL_REPLAY_ARITHMETIC
 _Thread_local int msl_jit_split_fma;
@@ -53,131 +13,131 @@ _Thread_local int msl_jit_split_fma;
 
 void msl_core_bind_game_data(MslCoreGameData* game_data)
 {
-    msl_core_context_match = NULL;
+    msl_bound.match = NULL;
 #if MSL_REPLAY_ARITHMETIC
     msl_jit_split_fma = 0;
 #endif
-    msl_core_context_game_data = game_data;
-    msl_core_context_random = &game_data->bootstrap_random;
-    msl_core_context_objalloc = &game_data->bootstrap_objalloc;
-    msl_core_context_gobj = &game_data->bootstrap_gobj;
-    msl_core_context_class = &game_data->bootstrap_class;
-    msl_core_context_id = &game_data->bootstrap_id;
-    msl_core_context_aobj = &game_data->bootstrap_aobj;
-    msl_core_context_memory = &game_data->memory;
-    msl_core_context_game_memory = &game_data->memory;
-    msl_core_context_files = &game_data->files;
-    msl_core_context_source_game_data = &game_data->source;
-    msl_core_context_source_match_state = NULL;
-    msl_core_context_stage_info = NULL;
-    msl_core_context_mp_collision_epoch = NULL;
-    msl_core_context_mp_collision_boxes = NULL;
-    msl_core_context_mp_island_root = NULL;
-    msl_core_context_fighter_common_data = game_data->source.fighter.common_data;
-    msl_core_context_item_game_data = &game_data->source.item;
-    msl_core_context_item_state = NULL;
-    msl_core_context_pad_master = NULL;
-    msl_core_context_pad_game = NULL;
-    msl_core_context_pad_copy = NULL;
-    msl_core_context_ft_device = NULL;
-    msl_core_context_ft_coll = NULL;
-    msl_core_context_ft_anim = NULL;
-    msl_context_fighter_pose = NULL;
-    msl_context_fighter_pose_programs = &game_data->fighter_pose_programs;
-    msl_core_context_ground = NULL;
-    msl_core_context_ground_stage_positions = NULL;
-    msl_core_context_player_common_ref = &game_data->source.player_common;
-    msl_core_context_fighter_data_list =
+    msl_bound.game_data = game_data;
+    msl_bound.random = &game_data->bootstrap_random;
+    msl_bound.objalloc = &game_data->bootstrap_objalloc;
+    msl_bound.gobj = &game_data->bootstrap_gobj;
+    msl_bound.class_state = &game_data->bootstrap_class;
+    msl_bound.id = &game_data->bootstrap_id;
+    msl_bound.aobj = &game_data->bootstrap_aobj;
+    msl_bound.memory = &game_data->memory;
+    msl_bound.game_memory = &game_data->memory;
+    msl_bound.files = &game_data->files;
+    msl_bound.source_game_data = &game_data->source;
+    msl_bound.source_match_state = NULL;
+    msl_bound.stage = NULL;
+    msl_bound.mp_collision_epoch = NULL;
+    msl_bound.mp_collision_boxes = NULL;
+    msl_bound.mp_island_root = NULL;
+    msl_bound.fighter_common_data = game_data->source.fighter.common_data;
+    msl_bound.item_game_data = &game_data->source.item;
+    msl_bound.item_state = NULL;
+    msl_bound.pad_master = NULL;
+    msl_bound.pad_game = NULL;
+    msl_bound.pad_copy = NULL;
+    msl_bound.ft_device = NULL;
+    msl_bound.ft_coll = NULL;
+    msl_bound.ft_anim = NULL;
+    msl_bound.fighter_pose = NULL;
+    msl_bound.fighter_pose_programs = &game_data->fighter_pose_programs;
+    msl_bound.ground = NULL;
+    msl_bound.ground_stage_positions = NULL;
+    msl_bound.player_common_ref = &game_data->source.player_common;
+    msl_bound.fighter_data_list =
         game_data->source.fighter.data_list;
-    msl_core_context_fighter_state = NULL;
-    msl_core_context_fighter_reference_counts = NULL;
-    msl_core_context_fighter_costume_lists =
+    msl_bound.fighter_state = NULL;
+    msl_bound.fighter_reference_counts = NULL;
+    msl_bound.fighter_costume_lists =
         game_data->source.fighter.costume_lists;
-    msl_core_context_fighter_animation_data =
+    msl_bound.fighter_animation_data =
         game_data->source.fighter.animation_data;
-    msl_context_kirby_copy = &game_data->source.fighter.kirby_copy;
-    msl_context_kirby_costume_hat_table =
+    msl_bound.kirby_copy = &game_data->source.fighter.kirby_copy;
+    msl_bound.kirby_costume_hat_table =
         game_data->source.fighter.kirby_costume_hat_table;
 #ifdef MSL_CORE_NATIVE
-    msl_core_context_native_dat = &game_data->native_dat;
+    msl_bound.native_dat = &game_data->native_dat;
 #endif
 }
 
 void msl_core_bind_match(MslCoreMatch* match)
 {
-    msl_core_context_match = match;
+    msl_bound.match = match;
 #if MSL_REPLAY_ARITHMETIC
     msl_jit_split_fma =
         (match->config.arithmetic_flags & MSL_ARITHMETIC_SPLIT_FMA) != 0;
 #endif
-    msl_core_context_game_data = match->game_data;
-    msl_core_context_random = &match->random;
-    msl_core_context_objalloc = &match->objalloc;
-    msl_core_context_gobj = &match->gobj;
-    msl_core_context_class = &match->class_state;
-    msl_core_context_id = &match->id;
-    msl_core_context_aobj = &match->aobj;
-    msl_core_context_memory = &match->memory;
-    msl_core_context_game_memory =
+    msl_bound.game_data = match->game_data;
+    msl_bound.random = &match->random;
+    msl_bound.objalloc = &match->objalloc;
+    msl_bound.gobj = &match->gobj;
+    msl_bound.class_state = &match->class_state;
+    msl_bound.id = &match->id;
+    msl_bound.aobj = &match->aobj;
+    msl_bound.memory = &match->memory;
+    msl_bound.game_memory =
         (MslMemoryContext*) &match->game_data->memory;
-    msl_core_context_files = (MslFileContext*) &match->game_data->files;
-    msl_core_context_source_game_data =
+    msl_bound.files = (MslFileContext*) &match->game_data->files;
+    msl_bound.source_game_data =
         (MslSourceGameData*) &match->game_data->source;
-    msl_core_context_source_match_state = &match->source;
-    msl_core_context_stage_info = &match->source.stage;
-    msl_core_context_mp_collision_epoch =
+    msl_bound.source_match_state = &match->source;
+    msl_bound.stage = &match->source.stage;
+    msl_bound.mp_collision_epoch =
         &match->source.mp_coll.collision_epoch;
-    msl_core_context_mp_collision_boxes =
+    msl_bound.mp_collision_boxes =
         match->source.mp_lib.collision_boxes;
-    msl_core_context_mp_island_root = &match->source.mp_lib.island_root;
-    msl_core_context_fighter_common_data =
+    msl_bound.mp_island_root = &match->source.mp_lib.island_root;
+    msl_bound.fighter_common_data =
         (void**) match->game_data->source.fighter.common_data;
-    msl_core_context_item_game_data =
+    msl_bound.item_game_data =
         (MslItemGameData*) &match->game_data->source.item;
-    msl_core_context_item_state = &match->source.item;
-    msl_core_context_pad_master = match->source.pad_master;
-    msl_core_context_pad_game = match->source.pad_game;
-    msl_core_context_pad_copy = match->source.pad_copy;
-    msl_core_context_ft_device = &match->source.ft_device;
-    msl_core_context_ft_coll = &match->source.ft_coll;
-    msl_core_context_ft_anim = &match->source.ft_anim;
-    msl_context_fighter_pose = &match->fighter_pose;
-    msl_context_fighter_pose_programs =
+    msl_bound.item_state = &match->source.item;
+    msl_bound.pad_master = match->source.pad_master;
+    msl_bound.pad_game = match->source.pad_game;
+    msl_bound.pad_copy = match->source.pad_copy;
+    msl_bound.ft_device = &match->source.ft_device;
+    msl_bound.ft_coll = &match->source.ft_coll;
+    msl_bound.ft_anim = &match->source.ft_anim;
+    msl_bound.fighter_pose = &match->fighter_pose;
+    msl_bound.fighter_pose_programs =
         &match->game_data->fighter_pose_programs;
-    msl_core_context_ground = &match->source.ground;
-    msl_core_context_ground_stage_positions =
+    msl_bound.ground = &match->source.ground;
+    msl_bound.ground_stage_positions =
         match->source.ground.stage_positions;
-    msl_core_context_player_common_ref =
+    msl_bound.player_common_ref =
         (void*) &match->game_data->source.player_common;
-    msl_core_context_fighter_data_list = match->source.fighter.data_list;
-    msl_core_context_fighter_state = match->source.fighter.state;
-    msl_core_context_fighter_reference_counts =
+    msl_bound.fighter_data_list = match->source.fighter.data_list;
+    msl_bound.fighter_state = match->source.fighter.state;
+    msl_bound.fighter_reference_counts =
         match->source.fighter.reference_counts;
-    msl_core_context_fighter_costume_lists =
+    msl_bound.fighter_costume_lists =
         (void*) match->game_data->source.fighter.costume_lists;
-    msl_core_context_fighter_animation_data =
+    msl_bound.fighter_animation_data =
         (void*) match->game_data->source.fighter.animation_data;
-    msl_context_kirby_copy =
+    msl_bound.kirby_copy =
         (void*) &match->game_data->source.fighter.kirby_copy;
-    msl_context_kirby_costume_hat_table =
+    msl_bound.kirby_costume_hat_table =
         (void*) match->game_data->source.fighter.kirby_costume_hat_table;
 #ifdef MSL_CORE_NATIVE
-    msl_core_context_native_dat =
+    msl_bound.native_dat =
         (MslNativeDatContext*) &match->game_data->native_dat;
 #endif
 }
 
 MslCoreMatch* msl_core_active_match(void)
 {
-    if (msl_core_context_match == NULL) {
+    if (msl_bound.match == NULL) {
         abort();
     }
-    return msl_core_context_match;
+    return msl_bound.match;
 }
 
 MslCoreMatch* msl_core_try_active_match(void)
 {
-    return msl_core_context_match;
+    return msl_bound.match;
 }
 
 #ifdef MSL_CORE_NATIVE
@@ -225,42 +185,42 @@ void msl_core_peach_turnip_owner_set(Item* item, HSD_GObj* owner)
 
 HSD_RandomContext* msl_core_random_context(void)
 {
-    if (msl_core_context_random == NULL) {
+    if (msl_bound.random == NULL) {
         abort();
     }
-    return msl_core_context_random;
+    return msl_bound.random;
 }
 
 HSD_ObjAllocContext* msl_core_objalloc_context(void)
 {
-    if (msl_core_context_objalloc == NULL) {
+    if (msl_bound.objalloc == NULL) {
         abort();
     }
-    return msl_core_context_objalloc;
+    return msl_bound.objalloc;
 }
 
 HSD_GObjContext* msl_core_gobj_context(void)
 {
-    if (msl_core_context_gobj == NULL) {
+    if (msl_bound.gobj == NULL) {
         abort();
     }
-    return msl_core_context_gobj;
+    return msl_bound.gobj;
 }
 
 HSD_ClassContext* msl_core_class_context(void)
 {
-    if (msl_core_context_class == NULL) {
+    if (msl_bound.class_state == NULL) {
         abort();
     }
-    return msl_core_context_class;
+    return msl_bound.class_state;
 }
 
 HSD_IDContext* msl_core_id_context(void)
 {
-    if (msl_core_context_id == NULL) {
+    if (msl_bound.id == NULL) {
         abort();
     }
-    return msl_core_context_id;
+    return msl_bound.id;
 }
 
 MslFtDeviceState* msl_core_ft_device_state(void)
@@ -270,10 +230,10 @@ MslFtDeviceState* msl_core_ft_device_state(void)
 
 HSD_AObjContext* msl_core_aobj_context(void)
 {
-    if (msl_core_context_aobj == NULL) {
+    if (msl_bound.aobj == NULL) {
         abort();
     }
-    return msl_core_context_aobj;
+    return msl_bound.aobj;
 }
 
 MslFtCollState* msl_core_ft_coll_state(void)
@@ -431,42 +391,42 @@ ftData_UnkCountStruct* msl_core_fighter_animation_data(void)
 
 MslMemoryContext* msl_core_memory_context(void)
 {
-    if (msl_core_context_memory == NULL) {
+    if (msl_bound.memory == NULL) {
         abort();
     }
-    return msl_core_context_memory;
+    return msl_bound.memory;
 }
 
 MslMemoryContext* msl_core_game_memory_context(void)
 {
-    if (msl_core_context_game_memory == NULL) {
+    if (msl_bound.game_memory == NULL) {
         abort();
     }
-    return msl_core_context_game_memory;
+    return msl_bound.game_memory;
 }
 
 MslFileContext* msl_core_file_context(void)
 {
-    if (msl_core_context_files == NULL) {
+    if (msl_bound.files == NULL) {
         abort();
     }
-    return msl_core_context_files;
+    return msl_bound.files;
 }
 
 MslSourceGameData* msl_core_source_game_data(void)
 {
-    if (msl_core_context_source_game_data == NULL) {
+    if (msl_bound.source_game_data == NULL) {
         abort();
     }
-    return msl_core_context_source_game_data;
+    return msl_bound.source_game_data;
 }
 
 MslSourceMatchState* msl_core_source_match_state(void)
 {
-    if (msl_core_context_source_match_state == NULL) {
+    if (msl_bound.source_match_state == NULL) {
         abort();
     }
-    return msl_core_context_source_match_state;
+    return msl_bound.source_match_state;
 }
 
 int* msl_core_mp_collision_epoch_ref(void)
@@ -532,9 +492,9 @@ CameraDebugMode* msl_core_camera_debug(void)
 #ifdef MSL_CORE_NATIVE
 MslNativeDatContext* msl_core_native_dat_context(void)
 {
-    if (msl_core_context_native_dat == NULL) {
+    if (msl_bound.native_dat == NULL) {
         abort();
     }
-    return msl_core_context_native_dat;
+    return msl_bound.native_dat;
 }
 #endif

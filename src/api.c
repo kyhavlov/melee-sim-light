@@ -1,6 +1,7 @@
 #include "api.h"
 
 #include "runtime/batch_internal.h"
+#include "runtime/context.h"
 #ifdef MSL_WITH_EXTENSION
 #include "runtime/extension.h"
 #endif
@@ -312,11 +313,13 @@ static void release_game_data(void) {
 }
 
 MslResult msl_game_data_acquire(const char* data_root) {
+  MSL_RUNTIME_ENTRY();
   MslCoreGameData* game_data;
   return acquire_game_data(data_root, &game_data);
 }
 
 void msl_game_data_release(void) {
+  MSL_RUNTIME_ENTRY();
   release_game_data();
 }
 
@@ -329,6 +332,7 @@ uint32_t msl_game_data_references(void) {
 }
 
 MslResult msl_batch_create(const char* data_root, uint32_t batch_size, MslBatch** out_batch) {
+  MSL_RUNTIME_ENTRY();
   MslBatch* batch;
   MslResult result;
   MslCoreResult core_result;
@@ -365,6 +369,7 @@ MslResult msl_batch_create(const char* data_root, uint32_t batch_size, MslBatch*
 }
 
 void msl_batch_destroy(MslBatch* batch) {
+  MSL_RUNTIME_ENTRY();
   if (batch == NULL) {
     return;
   }
@@ -433,6 +438,7 @@ int msl_match_winner(const MslObservation* observation, const MslTerminal* termi
 
 MslResult msl_batch_reset(MslBatch* batch, const MslMatchConfig configs[],
                           const uint8_t reset_mask[], MslObservation observations[]) {
+  MSL_RUNTIME_ENTRY();
   MslCoreResult result;
   uint32_t env;
 
@@ -482,6 +488,7 @@ MslResult msl_batch_reset(MslBatch* batch, const MslMatchConfig configs[],
 
 MslResult msl_batch_observe(const MslBatch* batch, MslObservation observations[],
                             MslTerminal terminals[]) {
+  MSL_RUNTIME_ENTRY();
   MslCoreResult result;
   if (batch == NULL || observations == NULL || terminals == NULL) {
     return MSL_INVALID_ARGUMENT;
@@ -498,6 +505,7 @@ MslResult msl_batch_observe(const MslBatch* batch, MslObservation observations[]
 
 MslResult msl_batch_step_window(MslBatch* batch, uint32_t frame_count, const MslInput inputs[],
                                 MslObservation observations[], MslTerminal terminals[]) {
+  MSL_RUNTIME_ENTRY();
   if (batch == NULL) {
     return MSL_INVALID_ARGUMENT;
   }
@@ -510,6 +518,7 @@ MslResult msl_batch_step_window_ex(
     MslBatch* batch, uint32_t frame_count, const MslMatchConfig configs[],
     const MslInput inputs[], const uint8_t step_mask[],
     MslObservation observations[], MslTerminal terminals[], uint8_t resetting[]) {
+  MSL_RUNTIME_ENTRY();
   if (!batch || (configs == NULL) != (resetting == NULL)) return MSL_INVALID_ARGUMENT;
   MslWindow window = {.mask = step_mask, .owner = batch, .configs = configs,
                       .fresh = resetting};
@@ -520,6 +529,7 @@ MslResult msl_batch_step_window_ex(
 MslResult msl_batch_step_masked(MslBatch* batch, const MslInput inputs[],
                                 const uint8_t step_mask[], MslObservation observations[],
                                 MslTerminal terminals[]) {
+  MSL_RUNTIME_ENTRY();
   MslCoreResult result;
   if (batch == NULL || inputs == NULL || observations == NULL || terminals == NULL) {
     return MSL_INVALID_ARGUMENT;
@@ -533,12 +543,14 @@ MslResult msl_batch_step_masked(MslBatch* batch, const MslInput inputs[],
 
 MslResult msl_batch_step(MslBatch* batch, const MslInput inputs[], MslObservation observations[],
                          MslTerminal terminals[]) {
+  MSL_RUNTIME_ENTRY();
   return msl_batch_step_masked(batch, inputs, NULL, observations, terminals);
 }
 
 MslResult msl_batch_copy(MslBatch* destination, const MslBatch* source,
                          const uint32_t destination_indices[], const uint32_t source_indices[],
                          uint32_t count) {
+  MSL_RUNTIME_ENTRY();
   MslCoreResult result;
   uint32_t index;
   if (destination == NULL || source == NULL ||
@@ -559,6 +571,7 @@ MslResult msl_batch_copy(MslBatch* destination, const MslBatch* source,
 
 MslResult msl_batch_checkpoint_size(const MslBatch* batch, uint32_t env_index,
                                     size_t* required_size) {
+  MSL_RUNTIME_ENTRY();
   if (batch == NULL) {
     return MSL_INVALID_ARGUMENT;
   }
@@ -567,6 +580,7 @@ MslResult msl_batch_checkpoint_size(const MslBatch* batch, uint32_t env_index,
 
 MslResult msl_batch_checkpoint(const MslBatch* batch, uint32_t env_index, void* buffer,
                                size_t buffer_size, const uint32_t pages[], uint32_t page_count) {
+  MSL_RUNTIME_ENTRY();
   if (batch == NULL) {
     return MSL_INVALID_ARGUMENT;
   }
@@ -576,6 +590,7 @@ MslResult msl_batch_checkpoint(const MslBatch* batch, uint32_t env_index, void* 
 
 MslResult msl_batch_rollback(MslBatch* batch, uint32_t env_index, const void* buffer,
                              size_t buffer_size, const uint32_t pages[], uint32_t page_count) {
+  MSL_RUNTIME_ENTRY();
   if (batch == NULL) {
     return MSL_INVALID_ARGUMENT;
   }
@@ -585,6 +600,7 @@ MslResult msl_batch_rollback(MslBatch* batch, uint32_t env_index, const void* bu
 
 MslResult msl_batch_diff_pages(const MslBatch* batch, uint32_t env_index, const void* buffer,
                                size_t buffer_size, uint8_t page_flags[], uint32_t flag_count) {
+  MSL_RUNTIME_ENTRY();
   if (batch == NULL) {
     return MSL_INVALID_ARGUMENT;
   }
@@ -593,6 +609,7 @@ MslResult msl_batch_diff_pages(const MslBatch* batch, uint32_t env_index, const 
 }
 
 MslResult msl_batch_save_size(const MslBatch* batch, uint32_t env_index, size_t* required_size) {
+  MSL_RUNTIME_ENTRY();
   size_t payload_size;
   MslCoreResult result;
   if (batch == NULL || required_size == NULL) {
@@ -611,6 +628,7 @@ MslResult msl_batch_save_size(const MslBatch* batch, uint32_t env_index, size_t*
 
 MslResult msl_batch_save(const MslBatch* batch, uint32_t env_index, void* buffer,
                          size_t buffer_size, size_t* written) {
+  MSL_RUNTIME_ENTRY();
   MslSaveHeader header;
   size_t required_size;
   size_t payload_written;
@@ -644,6 +662,7 @@ MslResult msl_batch_save(const MslBatch* batch, uint32_t env_index, void* buffer
 
 MslResult msl_batch_restore(MslBatch* batch, uint32_t env_index, const void* buffer,
                             size_t buffer_size) {
+  MSL_RUNTIME_ENTRY();
   MslSaveHeader header;
   MslCoreResult result;
 
@@ -669,6 +688,7 @@ MslResult msl_batch_restore(MslBatch* batch, uint32_t env_index, const void* buf
 MslResult msl_batch_step_and_reset(MslBatch* batch,
     const MslMatchConfig configs[], const MslInput inputs[], const uint8_t step_mask[],
     MslObservation observations[], MslTerminal terminals[], uint8_t resetting[]) {
+  MSL_RUNTIME_ENTRY();
   uint32_t i, any_reset = 0;
   MslResult result;
   if (batch == NULL || configs == NULL || inputs == NULL || observations == NULL ||
@@ -689,6 +709,7 @@ MslResult msl_batch_step_and_reset(MslBatch* batch,
 }
 
 MslResult msl_batch_truncate(MslBatch* batch, const uint8_t mask[]) {
+  MSL_RUNTIME_ENTRY();
   return batch == NULL ? MSL_INVALID_ARGUMENT : public_result(
       msl_core_batch_truncate(batch->runtime, mask));
 }
@@ -698,6 +719,7 @@ MslResult msl_python_replay_advance(MslBatch* batch, uint32_t lane,
     const void* header, const void* frames, uint32_t count,
     MslObservation* tail, uint32_t tail_count)
 {
+  MSL_RUNTIME_ENTRY();
   if (batch == NULL || lane >= batch->size) {
     return MSL_INVALID_ARGUMENT;
   }
@@ -709,6 +731,7 @@ MslResult msl_python_replay_step(MslBatch* batch, const void* frames,
     const uint8_t mask[], uint8_t replay_authority, MslObservation observations[],
     MslTerminal terminals[])
 {
+  MSL_RUNTIME_ENTRY();
   if (batch == NULL || observations == NULL || terminals == NULL) {
     return MSL_INVALID_ARGUMENT;
   }
@@ -719,12 +742,14 @@ MslResult msl_python_replay_step(MslBatch* batch, const void* frames,
 
 MslResult msl_python_contacts(const MslBatch* batch, uint8_t* out)
 {
+  MSL_RUNTIME_ENTRY();
   return batch == NULL ? MSL_INVALID_ARGUMENT :
       public_result(msl_core_batch_contacts(batch->runtime, out));
 }
 
 MslResult msl_python_replay_branch(MslBatch* batch, uint32_t lane)
 {
+  MSL_RUNTIME_ENTRY();
   return batch == NULL ? MSL_INVALID_ARGUMENT :
       public_result(msl_core_batch_replay_branch(batch->runtime, lane));
 }

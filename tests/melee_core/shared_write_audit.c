@@ -222,7 +222,7 @@ int main(int argc, char** argv)
         fprintf(stderr, "usage: %s <data root> [frames per env]\n", argv[0]);
         return 1;
     }
-    game_data = msl_core_context_game_data;
+    game_data = msl_bound.game_data;
     if (game_data == NULL) {
         fprintf(stderr, "game data is not bound after acquire\n");
         return 1;

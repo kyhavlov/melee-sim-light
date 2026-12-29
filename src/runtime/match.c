@@ -30,32 +30,31 @@
 // and UCF ownership in caller-provided match storage.
 // refs/melee/src/melee/gm/gm_16AE.c
 // refs/ucf/src/pad_buffer/pad_buffer.cpp
-static _Thread_local MslCoreMatchRules* msl_bound_match_rules;
 
-#define msl_is_teams (msl_bound_match_rules->is_teams)
-#define msl_friendly_fire (msl_bound_match_rules->friendly_fire)
-#define msl_damage_ratio (msl_bound_match_rules->damage_ratio)
-#define msl_online_fnmsubs_zero (msl_bound_match_rules->online_fnmsubs_zero)
+#define msl_is_teams (msl_bound.rules->is_teams)
+#define msl_friendly_fire (msl_bound.rules->friendly_fire)
+#define msl_damage_ratio (msl_bound.rules->damage_ratio)
+#define msl_online_fnmsubs_zero (msl_bound.rules->online_fnmsubs_zero)
 #define msl_brawl_offscreen_damage \
-    (msl_bound_match_rules->brawl_offscreen_damage)
+    (msl_bound.rules->brawl_offscreen_damage)
 #define msl_freeze_dead_up_fall_physics \
-    (msl_bound_match_rules->freeze_dead_up_fall_physics)
+    (msl_bound.rules->freeze_dead_up_fall_physics)
 #define msl_ucf_cardinals_1_0_enabled \
-    (msl_bound_match_rules->ucf_cardinals_1_0_enabled)
+    (msl_bound.rules->ucf_cardinals_1_0_enabled)
 #define msl_ucf_shield_sdi_enabled \
-    (msl_bound_match_rules->ucf_shield_sdi_enabled)
-#define msl_ucf_sdi_enabled (msl_bound_match_rules->ucf_sdi_enabled)
+    (msl_bound.rules->ucf_shield_sdi_enabled)
+#define msl_ucf_sdi_enabled (msl_bound.rules->ucf_sdi_enabled)
 #define msl_ucf_shield_drop_extended_enabled \
-    (msl_bound_match_rules->ucf_shield_drop_extended_enabled)
+    (msl_bound.rules->ucf_shield_drop_extended_enabled)
 #define msl_ucf_shield_drop_profile \
-    (msl_bound_match_rules->ucf_shield_drop_profile)
-#define msl_match_frame_count (msl_bound_match_rules->frame_count)
-#define msl_match_ended (msl_bound_match_rules->ended)
+    (msl_bound.rules->ucf_shield_drop_profile)
+#define msl_match_frame_count (msl_bound.rules->frame_count)
+#define msl_match_ended (msl_bound.rules->ended)
 #define msl_respawn_reservation_timer                                         \
-    (msl_bound_match_rules->respawn_reservation_timer)
+    (msl_bound.rules->respawn_reservation_timer)
 #define msl_respawn_reservation_character                                     \
-    (msl_bound_match_rules->respawn_reservation_character)
-#define msl_ucf_pad (msl_bound_match_rules->ucf_pad)
+    (msl_bound.rules->respawn_reservation_character)
+#define msl_ucf_pad (msl_bound.rules->ucf_pad)
 
 static float msl_absf(float value)
 {
@@ -89,7 +88,7 @@ static bool msl_ucf_check_xsmash(const Fighter* fp)
 
 void msl_core_bind_match_rules(MslCoreMatchRules* rules)
 {
-    msl_bound_match_rules = rules;
+    msl_bound.rules = rules;
 }
 
 void msl_core_match_rules_init(MslCoreMatchRules* rules, int is_teams,
@@ -806,10 +805,10 @@ int gm_8016C75C(HSD_GObj* arg0)
                     kos += Player_GetKOsByPlayerIndex(self, other);
                 }
             }
-            msl_bound_match_rules->cpu_standings_kos[self] = kos;
+            msl_bound.rules->cpu_standings_kos[self] = kos;
         }
     }
-    return msl_bound_match_rules->cpu_standings_kos[slot];
+    return msl_bound.rules->cpu_standings_kos[slot];
 }
 
 // The hosted bootstrap constructs the ordinary versus scene, so the scene
