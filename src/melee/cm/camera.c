@@ -54,6 +54,7 @@
 
 #ifdef MSL_CORE_HOSTED
 #include "runtime/match.h"
+#include "runtime/camera.h"
 #endif
 
 // Match setup supplies this value from StageInfo; keep that existing owner.
@@ -391,25 +392,24 @@ void Camera_800293E0(void)
     }
 }
 
+// Camera_80029124 at distance zero. The flag tests are against the
+// original coordinate, with right and bottom applied last.
+static inline float msl_bound_x(float x, float left, float right)
+{
+    return x > right ? right : (x < left ? left : x);
+}
+
+static inline float msl_bound_y(float y, float bottom, float top)
+{
+    return y < bottom ? bottom : (y > top ? top : y);
+}
+
 void Camera_8002958C(CameraBounds* bounds, CameraTransformState* transform)
 {
     f32 z_pos;
     f32 z_factor;
     CameraBounds* new_bounds;
-    BOOL boundary_flags;
-    Vec3 base_pos;
-    Vec3 test_pos;
     Vec3 default_offset;
-    f32 base_ground_intercept;
-    f32 base_ground;
-    f32 x_extent_intercept;
-    f32 x_extent_ground;
-    f32 alt_x_intercept;
-    f32 alt_x_ground;
-    f32 y_extent_intercept;
-    f32 y_extent_ground;
-    f32 alt_y_intercept;
-    f32 alt_y_ground;
     f32 min_x;
     f32 min_y;
     f32 max_x;
@@ -438,144 +438,55 @@ void Camera_8002958C(CameraBounds* bounds, CameraTransformState* transform)
         min_x = min_y = F32_MAX;
         max_x = max_y = -F32_MAX;
 
+        // Camera_8002928C owns a timer, so preserve both subject passes.
+        // Ground_801C4368 and the camera bounds are read-only during the
+        // reduction. Only the tested axis enters the corresponding extrema.
+        float floor, intercept;
+        Ground_801C4368(&floor, &intercept);
+        floor += 1.0;
+        float left = Stage_GetCamBoundsLeftOffset();
+        float right = Stage_GetCamBoundsRightOffset();
+        float top = Stage_GetCamBoundsTopOffset();
+        float bottom = Stage_GetCamBoundsBottomOffset();
+        bottom = bottom > floor ? bottom : floor;
         subject_count = 0;
         subject = cm_804D6468;
         while (subject != NULL) {
             if (Camera_8002928C(subject)) {
                 subject_count++;
-                base_pos = subject->x10;
-                test_pos = subject->x10;
-                boundary_flags = Camera_80029124(&base_pos, 0);
-                if (boundary_flags != 0) {
-                    Ground_801C4368(&base_ground, &base_ground_intercept);
-                    base_ground += 1.0;
-                    if (boundary_flags & LEFT_BOUND) {
-                        base_pos.x = Stage_GetCamBoundsLeftOffset();
-                    }
-                    if (boundary_flags & RIGHT_BOUND) {
-                        base_pos.x = Stage_GetCamBoundsRightOffset();
-                    }
-                    if (boundary_flags & TOP_BOUND) {
-                        base_pos.y = Stage_GetCamBoundsTopOffset();
-                    }
-                    if (boundary_flags & BOTTOM_BOUND) {
-                        base_pos.y =
-                            (Stage_GetCamBoundsBottomOffset() > base_ground)
-                                ? (Stage_GetCamBoundsBottomOffset())
-                                : (base_ground);
-                    }
+                float x = msl_bound_x(subject->x10.x, left, right);
+                float y = msl_bound_y(subject->x10.y, bottom, top);
+                float x0 = msl_bound_x(
+                    __fmadds(subject->x2C.x, tracking_multiplier, x), left, right);
+                float x1 = msl_bound_x(
+                    __fmadds(subject->x2C.y, tracking_multiplier, x), left, right);
+                float y0 = msl_bound_y(
+                    __fmadds(subject->x34.y, tracking_multiplier, y), bottom, top);
+                float y1 = msl_bound_y(
+                    __fmadds(subject->x34.x, tracking_multiplier, y), bottom, top);
+                if (x0 < min_x) {
+                    min_x = x0;
                 }
-                test_pos.x = __fmadds(subject->x2C.x, tracking_multiplier,
-                                      base_pos.x);
-                boundary_flags = Camera_80029124(&test_pos, 0);
-                if (boundary_flags != 0) {
-                    Ground_801C4368(&x_extent_ground, &x_extent_intercept);
-                    x_extent_ground += 1.0;
-                    if (boundary_flags & LEFT_BOUND) {
-                        test_pos.x = Stage_GetCamBoundsLeftOffset();
-                    }
-                    if (boundary_flags & RIGHT_BOUND) {
-                        test_pos.x = Stage_GetCamBoundsRightOffset();
-                    }
-                    if (boundary_flags & TOP_BOUND) {
-                        test_pos.y = Stage_GetCamBoundsTopOffset();
-                    }
-                    if (boundary_flags & BOTTOM_BOUND) {
-                        test_pos.y = (Stage_GetCamBoundsBottomOffset() >
-                                      x_extent_ground)
-                                         ? (Stage_GetCamBoundsBottomOffset())
-                                         : (x_extent_ground);
-                    }
+                if (x0 > max_x) {
+                    max_x = x0;
                 }
-                if (test_pos.x < min_x) {
-                    min_x = test_pos.x;
+                if (x1 < min_x) {
+                    min_x = x1;
                 }
-                if (test_pos.x > max_x) {
-                    max_x = test_pos.x;
+                if (x1 > max_x) {
+                    max_x = x1;
                 }
-                test_pos.x = __fmadds(subject->x2C.y, tracking_multiplier,
-                                      base_pos.x);
-                boundary_flags = Camera_80029124(&test_pos, 0);
-                if (boundary_flags != 0) {
-                    Ground_801C4368(&alt_x_ground, &alt_x_intercept);
-                    alt_x_ground += 1.0;
-                    if (boundary_flags & LEFT_BOUND) {
-                        test_pos.x = Stage_GetCamBoundsLeftOffset();
-                    }
-                    if (boundary_flags & RIGHT_BOUND) {
-                        test_pos.x = Stage_GetCamBoundsRightOffset();
-                    }
-                    if (boundary_flags & TOP_BOUND) {
-                        test_pos.y = Stage_GetCamBoundsTopOffset();
-                    }
-                    if (boundary_flags & BOTTOM_BOUND) {
-                        test_pos.y =
-                            (Stage_GetCamBoundsBottomOffset() > alt_x_ground)
-                                ? (Stage_GetCamBoundsBottomOffset())
-                                : (alt_x_ground);
-                    }
+                if (y0 < min_y) {
+                    min_y = y0;
                 }
-                if (test_pos.x < min_x) {
-                    min_x = test_pos.x;
+                if (y0 > max_y) {
+                    max_y = y0;
                 }
-                if (test_pos.x > max_x) {
-                    max_x = test_pos.x;
+                if (y1 < min_y) {
+                    min_y = y1;
                 }
-                test_pos.y = __fmadds(subject->x34.y, tracking_multiplier,
-                                      base_pos.y);
-                boundary_flags = Camera_80029124(&test_pos, 0);
-                if (boundary_flags != 0) {
-                    Ground_801C4368(&y_extent_ground, &y_extent_intercept);
-                    y_extent_ground += 1.0;
-                    if (boundary_flags & LEFT_BOUND) {
-                        test_pos.x = Stage_GetCamBoundsLeftOffset();
-                    }
-                    if (boundary_flags & RIGHT_BOUND) {
-                        test_pos.x = Stage_GetCamBoundsRightOffset();
-                    }
-                    if (boundary_flags & TOP_BOUND) {
-                        test_pos.y = Stage_GetCamBoundsTopOffset();
-                    }
-                    if (boundary_flags & BOTTOM_BOUND) {
-                        test_pos.y = (Stage_GetCamBoundsBottomOffset() >
-                                      y_extent_ground)
-                                         ? (Stage_GetCamBoundsBottomOffset())
-                                         : (y_extent_ground);
-                    }
-                }
-                if (test_pos.y < min_y) {
-                    min_y = test_pos.y;
-                }
-                if (test_pos.y > max_y) {
-                    max_y = test_pos.y;
-                }
-                test_pos.y = __fmadds(subject->x34.x, tracking_multiplier,
-                                      base_pos.y);
-                boundary_flags = Camera_80029124(&test_pos, 0);
-                if (boundary_flags != 0) {
-                    Ground_801C4368(&alt_y_ground, &alt_y_intercept);
-                    alt_y_ground += 1.0;
-                    if (boundary_flags & LEFT_BOUND) {
-                        test_pos.x = Stage_GetCamBoundsLeftOffset();
-                    }
-                    if (boundary_flags & RIGHT_BOUND) {
-                        test_pos.x = Stage_GetCamBoundsRightOffset();
-                    }
-                    if (boundary_flags & TOP_BOUND) {
-                        test_pos.y = Stage_GetCamBoundsTopOffset();
-                    }
-                    if (boundary_flags & BOTTOM_BOUND) {
-                        test_pos.y =
-                            (Stage_GetCamBoundsBottomOffset() > alt_y_ground)
-                                ? (Stage_GetCamBoundsBottomOffset())
-                                : (alt_y_ground);
-                    }
-                }
-                if (test_pos.y < min_y) {
-                    min_y = test_pos.y;
-                }
-                if (test_pos.y > max_y) {
-                    max_y = test_pos.y;
+                if (y1 > max_y) {
+                    max_y = y1;
                 }
             }
             subject = subject->prev;
@@ -677,11 +588,11 @@ void Camera_80029AAC(CameraBounds* bounds, CameraTransformState* transform,
 #pragma dont_inline on
 void Camera_80029BC4(CameraBounds* bounds, CameraTransformState* transform)
 {
-    float cam_dist = (bounds->y_max - bounds->y_min) /
-                     tanf(cm_804D7E60 * transform->target_fov);
+    float tangent = tanf(cm_804D7E60 * transform->target_fov);
+    float cam_dist = (bounds->y_max - bounds->y_min) / tangent;
     float x_dist =
         (bounds->x_max - bounds->x_min) /
-        (cm_803BCB64.aspect * tanf(cm_804D7E60 * transform->target_fov));
+        (cm_803BCB64.aspect * tangent);
     if (x_dist > cam_dist) {
         cam_dist = x_dist;
     }
@@ -1050,7 +961,6 @@ void Camera_8002A4AC(HSD_GObj* gobj)
 void Camera_8002A768(CameraTransformState* transform, s32 arg1)
 {
     Vec3 dist;
-    Vec3 forward;
     Vec3 top_left;
     Vec3 top_right;
     Vec3 bottom_right;
@@ -1069,72 +979,30 @@ void Camera_8002A768(CameraTransformState* transform, s32 arg1)
 
     var_r30 = var_r31 = 0;
     half_fov = 0.5f * (deg_to_rad * transform->target_fov);
-    forward = cm_WorldForward;
     lbVector_Diff(&transform->target_interest, &transform->target_position,
                   &dist);
     lbVector_Normalize(&dist);
     pitch_angle = atan2f(dist.y, -dist.z);
     temp_f0 = atan2f(-dist.x, -dist.z);
-    top_left = top_right = bottom_right = bottom_left = forward;
-    lbVector_Rotate(&top_left, 1, half_fov);
-    lbVector_Rotate(&top_left, 2, half_fov);
-    top_left.x *= cm_803BCB64.aspect;
-    lbVector_Normalize(&top_left);
-    lbVector_Rotate(&top_left, 1, pitch_angle);
-    lbVector_Rotate(&top_left, 2, temp_f0);
-    if (top_left.z < -0.001f) {
-        temp_f1 = -transform->target_position.z / top_left.z;
-        top_left.x *= temp_f1;
-        top_left.y *= temp_f1;
-        top_left.z *= temp_f1;
-        lbVector_Add(&top_left, &transform->target_position);
-    } else {
-        var_r30 |= 1;
-    }
-    lbVector_Rotate(&top_right, 1, half_fov);
-    lbVector_Rotate(&top_right, 2, -half_fov);
-    top_right.x *= cm_803BCB64.aspect;
-    lbVector_Normalize(&top_right);
-    lbVector_Rotate(&top_right, 1, pitch_angle);
-    lbVector_Rotate(&top_right, 2, temp_f0);
-    if (top_right.z < -0.001f) {
-        temp_f1 = -transform->target_position.z / top_right.z;
-        top_right.x *= temp_f1;
-        top_right.y *= temp_f1;
-        top_right.z *= temp_f1;
-        lbVector_Add(&top_right, &transform->target_position);
-    } else {
-        var_r30 |= 2;
-    }
-    lbVector_Rotate(&bottom_right, 1, -half_fov);
-    lbVector_Rotate(&bottom_right, 2, half_fov);
-    bottom_right.x *= cm_803BCB64.aspect;
-    lbVector_Normalize(&bottom_right);
-    lbVector_Rotate(&bottom_right, 1, pitch_angle);
-    lbVector_Rotate(&bottom_right, 2, temp_f0);
-    if (bottom_right.z < -0.001f) {
-        temp_f1 = -transform->target_position.z / bottom_right.z;
-        bottom_right.x *= temp_f1;
-        bottom_right.y *= temp_f1;
-        bottom_right.z *= temp_f1;
-        lbVector_Add(&bottom_right, &transform->target_position);
-    } else {
-        var_r30 |= 4;
-    }
-    lbVector_Rotate(&bottom_left, 1, -half_fov);
-    lbVector_Rotate(&bottom_left, 2, -half_fov);
-    bottom_left.x *= cm_803BCB64.aspect;
-    lbVector_Normalize(&bottom_left);
-    lbVector_Rotate(&bottom_left, 1, pitch_angle);
-    lbVector_Rotate(&bottom_left, 2, temp_f0);
-    if (bottom_left.z < -0.001f) {
-        temp_f1 = -transform->target_position.z / bottom_left.z;
-        bottom_left.x *= temp_f1;
-        bottom_left.y *= temp_f1;
-        bottom_left.z *= temp_f1;
-        lbVector_Add(&bottom_left, &transform->target_position);
-    } else {
-        var_r30 |= 8;
+    // Camera_8002A768 always starts with cm_WorldForward. Field of
+    // view and aspect alone determine the four normalized local rays.
+    const Vec3* rays = msl_camera_local_rays(
+        &cm_WorldForward, half_fov, cm_803BCB64.aspect);
+    Vec3* corners[] = { &top_left, &top_right, &bottom_right, &bottom_left };
+    for (unsigned i = 0; i < 4; ++i) {
+        Vec3* point = corners[i];
+        *point = rays[i];
+        lbVector_Rotate(point, 1, pitch_angle);
+        lbVector_Rotate(point, 2, temp_f0);
+        if (point->z < -0.001f) {
+            float factor = -transform->target_position.z / point->z;
+            point->x *= factor;
+            point->y *= factor;
+            point->z *= factor;
+            lbVector_Add(point, &transform->target_position);
+        } else {
+            var_r30 |= 1 << i;
+        }
     }
 
     left_overlap = bottom_overlap = right_overlap = top_overlap = 0.0f;

@@ -39,6 +39,31 @@ static _Thread_local MslCoreCameraState* msl_bound_camera_state;
 #define msl_vanilla_magnify_offscreen \
     (msl_bound_camera_state->vanilla_magnify_offscreen)
 
+const Vec3* msl_camera_local_rays(const Vec3* forward, float half_fov,
+                                  float aspect)
+{
+    MslCoreCameraState* state = msl_bound_camera_state;
+    if (!state->msl_rays_valid ||
+        memcmp(&half_fov, &state->msl_half_fov, sizeof(float)) ||
+        memcmp(&aspect, &state->msl_aspect, sizeof(float))) {
+        // refs/melee/src/melee/cm/camera.c::Camera_8002A768
+        // All four signs are significant. Compute each independently with
+        // the original quintic rotation and Gekko length rounding.
+        for (unsigned i = 0; i < 4; ++i) {
+            Vec3 ray = *forward;
+            lbVector_Rotate(&ray, 1, (i & 2) ? -half_fov : half_fov);
+            lbVector_Rotate(&ray, 2, (i & 1) ? -half_fov : half_fov);
+            ray.x *= aspect;
+            lbVector_Normalize(&ray);
+            state->msl_rays[i] = ray;
+        }
+        state->msl_half_fov = half_fov;
+        state->msl_aspect = aspect;
+        state->msl_rays_valid = true;
+    }
+    return state->msl_rays;
+}
+
 void msl_camera_state_bind(MslCoreCameraState* state)
 {
     msl_bound_camera_state = state;
