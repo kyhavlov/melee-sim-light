@@ -228,6 +228,39 @@ static int msl_test_sincos_quadrant(void)
     return 0;
 }
 
+static int msl_test_sincos_tails(void)
+{
+    // Check both sides of the quadrant transition and small-angle cutoff.
+    // Compare bits to distinguish signed zeros. Exercise every partial
+    // vector width with a sentinel immediately after the last valid lane.
+    static const float angles[] = {
+        0.0F, -0.0F, 0x1p-149F, -0x1p-149F, 0x1.921fb4p-1F,
+        -0x1.921fb4p-1F, 0x1.921fb6p-1F, -0x1.921fb6p-1F,
+        0x1.921fb6p0F, -0x1.921fb6p0F, 0x1.921fb6p1F, -0x1.921fb6p1F,
+        0.0003452F, -0.0003452F, 0.0003453F, -0.0003453F, 12.75F,
+    };
+    enum { count = sizeof(angles) / sizeof(angles[0]) };
+    float (*volatile scalar_sin)(float) = sinf;
+    float (*volatile scalar_cos)(float) = cosf;
+    float sine[count + 1], cosine[count + 1];
+    for (int n = 1; n <= count; ++n) {
+        sine[n] = cosine[n] = 2.0F;
+        msl_sincosf_many(angles, sine, cosine, n);
+        if (sine[n] != 2.0F || cosine[n] != 2.0F) {
+            return -1;
+        }
+        for (int i = 0; i < n; ++i) {
+            float s = scalar_sin(angles[i]);
+            float c = scalar_cos(angles[i]);
+            if (memcmp(&s, sine + i, sizeof(s)) || memcmp(&c, cosine + i, sizeof(c))) {
+                fprintf(stderr, "sincos lane %d of %d differs for %a\n", i, n, angles[i]);
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
 static int msl_test_slerp_weights(void)
 {
     static const float weights[] = { 0.0F, 1.0F, 0.5F, 0.25F, -0.5F, 1.5F };
@@ -644,7 +677,7 @@ int main(int argc, char** argv)
         msl_test_dirty_traversal(&context.match.fighter_pose) != 0 ||
         msl_test_root_translation(&context.match.fighter_pose) != 0 ||
         msl_test_acos_seed() != 0 || msl_test_sincos_quadrant() != 0 ||
-        msl_test_slerp_weights() != 0 ||
+        msl_test_sincos_tails() != 0 || msl_test_slerp_weights() != 0 ||
         msl_test_blend_publication() != 0 || msl_test_srt_concat() != 0 ||
         msl_test_sample_publication(&context.match.fighter_pose) != 0)
     {

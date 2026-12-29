@@ -4,7 +4,7 @@
 
 #include <MetroTRK/intrinsics.h>
 
-#if defined(__AVX512F__)
+#if defined(__AVX512F__) || (defined(__AVX2__) && defined(__FMA__))
 #include <immintrin.h>
 #endif
 
@@ -345,6 +345,45 @@ static void msl_sincosf_vector(__m512 x, __m512* sin_out, __m512* cos_out)
     *sin_out = normal_sin;
     *cos_out = normal_cos;
 }
+#elif defined(__AVX2__) && defined(__FMA__)
+// GALE01 sinf/cosf use the same reduction and two interleaved polynomials.
+// The quadrant selects the polynomial and the sign bit of its result.
+static void msl_sincosf8(__m256 x, __m256* sine, __m256* cosine)
+{
+    const __m256 zero = _mm256_setzero_ps();
+    const __m256 one = _mm256_set1_ps(1.0F);
+    const __m256 sign_bit = _mm256_set1_ps(-0.0F);
+    // Round the product before applying the half-unit quadrant adjustment.
+    __m256 z = _mm256_fmadd_ps(x, _mm256_set1_ps(2.0F / (f32) M_PI), zero);
+    __m256 half =
+        _mm256_or_ps(_mm256_and_ps(x, sign_bit), _mm256_set1_ps(0.5F));
+    __m256i n = _mm256_cvttps_epi32(_mm256_add_ps(z, half));
+    __m256 y = _mm256_sub_ps(x, _mm256_cvtepi32_ps(_mm256_slli_epi32(n, 1)));
+    __m256 odd = _mm256_castsi256_ps(_mm256_slli_epi32(n, 31));
+    __m256 sign = _mm256_and_ps(
+        sign_bit, _mm256_castsi256_ps(_mm256_slli_epi32(n, 30)));
+
+    for (int k = 0; k < 4; ++k) {
+        y = _mm256_fmadd_ps(x, _mm256_set1_ps(__four_over_pi_m1[k]), y);
+    }
+    __m256 small = _mm256_cmp_ps(_mm256_andnot_ps(sign_bit, y),
+                                 _mm256_set1_ps(__epsilon), _CMP_LT_OQ);
+    __m256 ysq = _mm256_mul_ps(y, y);
+    __m256 c = _mm256_set1_ps(__sincos_poly[0]);
+    __m256 s = _mm256_set1_ps(__sincos_poly[1]);
+    for (int k = 2; k < 10; k += 2) {
+        c = _mm256_fmadd_ps(c, ysq, _mm256_set1_ps(__sincos_poly[k]));
+        s = _mm256_fmadd_ps(s, ysq, _mm256_set1_ps(__sincos_poly[k + 1]));
+    }
+    s = _mm256_mul_ps(s, y);
+    c = _mm256_blendv_ps(c, one, small);
+    __m256 linear =
+        _mm256_fmadd_ps(y, _mm256_set1_ps(__sincos_poly[9]), zero);
+    __m256 even_sin = _mm256_blendv_ps(s, linear, small);
+    __m256 odd_cos = _mm256_sub_ps(zero, _mm256_blendv_ps(s, y, small));
+    *sine = _mm256_xor_ps(sign, _mm256_blendv_ps(even_sin, c, odd));
+    *cosine = _mm256_xor_ps(sign, _mm256_blendv_ps(c, odd_cos, odd));
+}
 #endif
 
 // refs/melee/src/sysdolphin/baselib/quatlib.c::HSD_QuatLib_8037EF28.
@@ -394,6 +433,16 @@ void msl_sincosf_many(const f32* xyz, f32* sin_out, f32* cos_out, int count)
         msl_sincosf_vector(_mm512_maskz_loadu_ps(lanes, xyz + i), &sine, &cosine);
         _mm512_mask_storeu_ps(sin_out + i, lanes, sine);
         _mm512_mask_storeu_ps(cos_out + i, lanes, cosine);
+    }
+#elif defined(__AVX2__) && defined(__FMA__)
+    for (; i < count; i += 8) {
+        __m256i lanes = _mm256_cmpgt_epi32(
+            _mm256_set1_epi32(count - i),
+            _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+        __m256 sine, cosine;
+        msl_sincosf8(_mm256_maskload_ps(xyz + i, lanes), &sine, &cosine);
+        _mm256_maskstore_ps(sin_out + i, lanes, sine);
+        _mm256_maskstore_ps(cos_out + i, lanes, cosine);
     }
 #endif
 
