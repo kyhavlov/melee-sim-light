@@ -14,6 +14,7 @@ Use each batch from one thread at a time; synchronize both batches when copying 
 | `msl_batch_create(data_root, count, out)` | load data (if not already loaded) and create independent environments |
 | `msl_batch_reset(batch, configs, mask, observations)` | reset all or selected environments and write initial observations |
 | `msl_batch_step(batch, inputs, observations, terminals)` | advance each unfinished environment one frame and write outputs |
+| `msl_batch_step_window(batch, frame_count, inputs, observations, terminals)` | advance known consecutive inputs and write every frame |
 | `msl_batch_observe(batch, observations, terminals)` | project current state without advancing |
 | `msl_match_winner(observation, terminal)` | optionally score one match from its final rows |
 | `msl_batch_copy(...)` | copy arbitrary environments between compatible batches |
@@ -39,6 +40,19 @@ state = env.save(env_index)
 env.restore(env_index, state)
 env.copy_matches_from(source, destination_indices, source_indices)
 ```
+
+### Stepping several frames
+
+If the next 16 inputs are already known, fill `env.action_view[env.t:env.t + 16]`
+and call `env.step_window(16)`. Any positive count that fits in the remaining buffer
+works. The cursor advances by that count. As with repeated `step()`, each input
+at index `t` produces a gamestate at `t + 1` and a terminal at `t`. A finished
+match repeats its final outputs until reset. Use individual steps when choosing
+actions from intermediate observations or resetting during the window.
+
+In C, pass three disjoint arrays of `frame_count * batch_size` elements. Index
+`t * batch_size + i` contains the input or corresponding output for match `i`
+and relative step `t`. Windows use the same input and output types as `msl_batch_step`.
 
 ### Checkpoint and rollback
 

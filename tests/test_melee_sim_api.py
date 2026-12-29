@@ -874,9 +874,15 @@ def test_masked_step_republishes_unstepped_matches(monkeypatch) -> None:
         env.step()
         before = env.current_frame.copy()
 
-        env.step(np.array([1, 0], dtype=np.uint8))
-        assert env.current_frame[0]["frame_id"] == before[0]["frame_id"] + 1
-        assert env.current_frame[1].tobytes() == before[1].tobytes()
+        for mask in (np.array([1, 0], dtype=np.uint8),
+                     np.array([False, True]), np.array([True, True, False, True])[::2]):
+            env.step(mask)
+            for i, active in enumerate(mask):
+                if active:
+                    assert env.current_frame[i]["frame_id"] == before[i]["frame_id"] + 1
+                else:
+                    assert env.current_frame[i].tobytes() == before[i].tobytes()
+            before = env.current_frame.copy()
 
 
 def test_game_data_root_identity(monkeypatch, tmp_path) -> None:

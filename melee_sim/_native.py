@@ -58,6 +58,7 @@ def library() -> ctypes.CDLL:
     for name, args in (
         ("msl_batch_reset", [pointer, pointer, pointer, pointer]),
         ("msl_batch_step", [pointer, pointer, pointer, pointer]),
+        ("msl_batch_step_window", [pointer, u32, pointer, pointer, pointer]),
         ("msl_batch_step_masked", [pointer, pointer, pointer, pointer, pointer]),
         ("msl_batch_observe", [pointer, pointer, pointer]),
     ):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import operator
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -111,7 +112,9 @@ class EnvBatch:
         self.data_dir = _resolve_data_dir(data_dir)
         self.t = 0
         self._handle = ctypes.c_void_p()
-        self._input_storage = dtypes.raw_buffer(self.batch_size, "input")
+        if self.length <= 0 or self.batch_size * self.length > 0xFFFFFFFF:
+            raise ValueError("invalid input buffer length")
+        self._input_storage = dtypes.raw_buffer(self.batch_size * self.length, "input")
         self._bound: Buffers | None = None
         self._closed = False
         self._reset_mask_scratch = np.zeros(self.batch_size, dtype=np.uint8)
@@ -371,8 +374,9 @@ class EnvBatch:
         else:
             if step_mask.shape != (self.batch_size,):
                 raise ValueError("step_mask must have shape (batch_size,)")
-            mask_pointer = _native.pointer(
-                np.ascontiguousarray(step_mask, dtype=np.uint8))
+            # The raw pointer does not retain a temporary bool-to-byte conversion.
+            self._step_mask_scratch[:] = step_mask
+            mask_pointer = _native.pointer(self._step_mask_scratch)
         _native.check(
             _native.library().msl_batch_step_masked(
                 self._handle,
@@ -384,6 +388,30 @@ class EnvBatch:
             "step matches",
         )
         self.t += 1
+
+    def step_window(self, frame_count: int) -> None:
+        """Consume consecutive action frames and publish each post-step state.
+
+        Like repeated step(), this leaves completed matches frozen. The
+        entire window must fit in the remaining buffer space.
+        """
+        count = operator.index(frame_count)
+        if count <= 0:
+            raise ValueError("frame_count must be positive")
+        frame = self._check_step_index(self.t)
+        self._check_step_index(frame + count - 1)
+        inputs = self._inputs_for_frame(frame, count)
+        _native.check(
+            _native.library().msl_batch_step_window(
+                self._handle,
+                count,
+                _native.pointer(inputs),
+                _native.pointer(self.buffers.gamestate[frame + 1:frame + 1 + count]),
+                _native.pointer(self.buffers.terminal[frame:frame + count]),
+            ),
+            "step window",
+        )
+        self.t += count
 
     def observe(self) -> None:
         """Write the current native state without advancing the batch."""
@@ -528,16 +556,16 @@ class EnvBatch:
         )
         return np.flatnonzero(flags).astype(np.uint32)
 
-    def _inputs_for_frame(self, frame: int) -> np.ndarray:
-        action = self.buffers.action[frame]
+    def _inputs_for_frame(self, frame: int, count: int = 1) -> np.ndarray:
+        action = self.buffers.action[frame:frame + count]
         if self.buffers.action_format == "raw":
             return action
         result = _native.library().msl_python_controller_inputs(
             _native.pointer(action),
-            action.strides[0],
+            action.strides[1],
             _native.pointer(self._input_storage),
             self._input_storage.strides[0],
-            self.batch_size,
+            self.batch_size * count,
         )
         if result:
             raise ValueError("invalid controller input buffer")
