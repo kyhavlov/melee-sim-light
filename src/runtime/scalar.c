@@ -1145,6 +1145,9 @@ static int match_construct(MslCoreMatch* match,
     bind_stage_match(match);
 #endif
     match->frame_id = match->config.frame_id;
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_construct(match);
+#endif
     for (i = 0; i < match->config.num_players; ++i) {
         int j;
         uint8_t encoded = match->config.players[i].facing_and_port;
@@ -2413,7 +2416,7 @@ static void publish_render_matrices(HSD_JObj* jobj)
     }
 }
 
-static void bind_step_owners(MslCoreMatch* match)
+void msl_core_match_bind(MslCoreMatch* match)
 {
     msl_core_bind_match(match);
     msl_core_bind_match_rules(&match->rules);
@@ -2430,7 +2433,7 @@ static void bind_scheduler_owners(MslCoreMatch* match)
     // authority for the complete owner bundle bound above, so avoid writing
     // every TLS owner twice when that lane is already current.
     if (msl_core_try_active_match() != match) {
-        bind_step_owners(match);
+        msl_core_match_bind(match);
     }
 }
 
@@ -2445,8 +2448,11 @@ static int msl_prepare_window(bool first, MslCoreMatch* match,
         return -1;
     }
     if (first)
-        bind_step_owners(match);
+        msl_core_match_bind(match);
     msl_slippi_stage_events_begin(stage_events);
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_begin_frame(match);
+#endif
 
     // Slippi's pre-frame row owns the RNG value used by replay playback.
     // Restore it once here, then let all source gameplay consumers advance the
@@ -2593,6 +2599,9 @@ int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed,
     match->frame_id += 1;
     match->last_frame_seed = frame_seed;
     capture_output_positions(match);
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_after_simulation(match);
+#endif
 
     // The subsequent retail render pass invokes ftDrawCommon_80080E18.
     // Preserve its camera-visibility publication for the next gameplay/
@@ -2697,6 +2706,9 @@ int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed,
     // source match owner advances it only after those processes have run.
     msl_core_advance_match_frame();
     match->random_seed = *seed_ptr;
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_finish_frame(match);
+#endif
 #ifdef MSL_SUBSYSTEM_PROFILE
     msl_profile_add(MSL_PROFILE_FINISH,
                          msl_profile_cycles() - finish_started);
@@ -2719,6 +2731,12 @@ int msl_core_match_step_contiguous(bool first, MslCoreMatch* match,
 {
 #ifdef MSL_SUBSYSTEM_PROFILE
     uint64_t started = msl_profile_cycles();
+#endif
+#ifdef MSL_WITH_EXTENSION
+    if (!match || !input) return -1;
+    MslCoreInput executed = *input;
+    msl_extension_inputs(match, &executed);
+    input = &executed;
 #endif
     if (msl_prepare_window(first, match, input, frame_seed, stage_events) !=
         0) {

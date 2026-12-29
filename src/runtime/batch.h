@@ -63,7 +63,9 @@ typedef struct MslWindow {
     MslBatch* owner;
     const MslMatchConfig* configs;
     uint8_t* fresh;
-    uint8_t* reset_mask;
+#ifdef MSL_WITH_EXTENSION
+    void* extension_output;
+#endif
 } MslWindow;
 
 MslCoreResult msl_core_batch_step_window(

@@ -54,6 +54,9 @@
 #ifdef MSL_CORE_HOSTED
 #include <runtime/context.h>
 #include <runtime/source_state.h>
+#ifdef MSL_WITH_EXTENSION
+#include <runtime/extension.h>
+#endif
 #endif
 
 /* 07A06C */ void ftColl_8007A06C(Fighter_GObj*, void*, void*, size_t, int);
@@ -715,6 +718,13 @@ bool ftColl_80076ED8(Fighter* fp0, HitCapsule* hit0, Fighter* fp1,
                     if (fp0->x1064_thrownHitbox.owner != NULL) {
                         fp = fp0->x1064_thrownHitbox.owner->user_data;
                     }
+#ifdef MSL_WITH_EXTENSION
+                    if (fp == fp0) {
+                        msl_extension_damage(fp, fp1, dmg, MSL_DAMAGE_FIGHTER);
+                    } else {
+                        msl_extension_damage(fp, fp1, dmg, MSL_DAMAGE_QUEUED);
+                    }
+#endif
                     {
                         size_t len = hit0->unk_count;
                         HSD_GObj* gobj = fp->gobj;
@@ -868,6 +878,9 @@ void ftColl_80077688(Item* item, HitCapsule* hurt, Fighter* fp, Vec3* pos,
     }
 
     it_8026FAC4(item, hurt, mode, fp, 0);
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_item_contact(item, fp);
+#endif
 
     if (hurt->damage) {
         if ((int) hurt->damage) {
@@ -1321,6 +1334,15 @@ bool ftColl_80077C60(Item* item, HitCapsule* hit, Fighter* fp,
                 if (inner_ret) {
                     FighterKind kind;
                     HSD_GObj* entity = item->entity;
+#ifdef MSL_WITH_EXTENSION
+                    if (ftLib_80086960(item->owner)) {
+                        msl_extension_damage(GET_FIGHTER(item->owner), fp,
+                                             scaled_dmg, MSL_DAMAGE_QUEUED);
+                        if (scaled_dmg > 0) {
+                            msl_extension_item_contact(item, fp);
+                        }
+                    }
+#endif
                     kind = (FighterKind) item->kind;
                     if (dmg_log0_idx < 20U) {
                         DmgLogEntry* entry = &dmg_log0[dmg_log0_idx];
@@ -3546,6 +3568,9 @@ void ftColl_8007BE3C(Fighter_GObj* gobj)
                 ftColl_80076444(source_copy, victim_gobj);
                 src_fp = source_copy->user_data;
                 victim_fp = victim_gobj->user_data;
+#ifdef MSL_WITH_EXTENSION
+                msl_extension_damage(src_fp, victim_fp, dmg_amount, MSL_DAMAGE_QUEUED);
+#endif
                 pl_8003EB30(dmg_amount, src_fp->player_id, src_fp->x221F_b4,
                             victim_fp->player_id, victim_fp->x221F_b4,
                             src_fp->x2070.x2073);
@@ -3563,6 +3588,9 @@ void ftColl_8007BE3C(Fighter_GObj* gobj)
                     if (ftLib_80086960(owner_gobj)) {
                         owner_fp = ip->owner->user_data;
                         victim_fp = victim_gobj->user_data;
+#ifdef MSL_WITH_EXTENSION
+                        msl_extension_damage(owner_fp, victim_fp, dmg_amount, MSL_DAMAGE_QUEUED);
+#endif
                         {
                             int owner_slot = owner_fp->x221F_b4;
                             pl_8003EB30(dmg_amount, owner_fp->player_id,

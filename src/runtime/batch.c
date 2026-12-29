@@ -1,4 +1,4 @@
-#include "runtime/batch.h"
+#include "runtime/batch_internal.h"
 
 #include "runtime/observation.h"
 #include "runtime/savestate.h"
@@ -13,18 +13,6 @@
 #include <string.h>
 
 enum { MSL_CORE_BATCH_MATCH_LIMIT = 16384 };
-
-struct MslCoreBatch {
-    const MslCoreGameData* game_data;
-    MslCoreMatch* matches;
-    uint8_t* match_arenas;
-    uint32_t* reset_index;
-    uint8_t* initialized;
-    uint32_t match_count;
-    uint32_t reset_index_capacity;
-    uint64_t* checkpoint_generations;
-    uint32_t checkpoint_id;
-};
 
 static _Atomic uint32_t msl_last_checkpoint_batch_id;
 
@@ -279,6 +267,10 @@ MslCoreResult msl_core_batch_reset_matches(
         const MslCoreMatchConfig* config =
             row_const(configs, config_stride, i);
         if (selected(match_mask, mask_stride, i)) {
+#ifdef MSL_WITH_EXTENSION
+            MslResetState previous_state;
+            msl_extension_before_reset(&batch->matches[i], &previous_state);
+#endif
             uint32_t slot =
                 hash_config(config) & (batch->reset_index_capacity - 1);
             uint32_t source = UINT32_MAX;
@@ -309,6 +301,9 @@ MslCoreResult msl_core_batch_reset_matches(
                 }
             }
             batch->initialized[i] = 1;
+#ifdef MSL_WITH_EXTENSION
+            msl_extension_after_reset(&batch->matches[i], &previous_state);
+#endif
         }
     }
     return MSL_CORE_OK;
@@ -329,6 +324,9 @@ MslCoreResult msl_core_batch_set_max_frame(
 
 static bool match_frozen(MslCoreMatch* match)
 {
+#ifdef MSL_WITH_EXTENSION
+    if (msl_extension_ended(match)) return true;
+#endif
     return match->rules.ended || match->rules.truncated ||
            (match->rules.max_frame >= 0 && match->frame_id >= match->rules.max_frame);
 }
@@ -340,10 +338,37 @@ static inline int msl_step_running_match(bool first, MslCoreMatch* match,
     // Freeze completed games at the batch boundary. The replay runner
     // can still step the scalar match through recorded tails.
     if (match_frozen(match)) {
+#ifdef MSL_WITH_EXTENSION
+        msl_extension_frozen(match);
+#endif
         return 0;
     }
     return msl_core_match_step_contiguous(first, match, input,
                                           match->random_seed, &no_stage_events);
+}
+
+// A window visits one lane at a time. Borrow just that lane for the
+// ordinary reset/bootstrap path, so a reset never scans unrelated matches.
+static MslResult reset_window_lane(const MslWindow* window, uint32_t i,
+                                   MslObservation* observation)
+{
+    MslBatch lane = *window->owner;
+    MslCoreBatch runtime = *lane.runtime;
+    uint32_t index = 0;
+    runtime.match_count = 1;
+    runtime.matches += i;
+    runtime.match_arenas += (size_t) i * msl_memory_match_capacity();
+    runtime.initialized += i;
+    runtime.checkpoint_generations += i;
+    runtime.reset_index_capacity = 1;
+    runtime.reset_index = &index;
+    lane.runtime = &runtime;
+    lane.size = 1;
+    lane.configs += i;
+    lane.inputs += i;
+    lane.viewpoint_players += i;
+    lane.step_mask += i;
+    return msl_batch_reset(&lane, window->configs + i, NULL, observation);
 }
 
 MslCoreResult msl_core_batch_step_window(
@@ -363,9 +388,6 @@ MslCoreResult msl_core_batch_step_window(
         if (viewpoints[i] >= batch->matches[i].config.num_players) {
             return MSL_CORE_INVALID_ARGUMENT;
         }
-    }
-    if (window && window->fresh) {
-        memset(window->reset_mask, 0, batch->match_count);
     }
     // Inputs are known in advance. Finish each independent match's
     // window while its state is resident, publishing every intermediate
@@ -391,12 +413,7 @@ MslCoreResult msl_core_batch_step_window(
             }
             bool step = !reset && (!window || !window->mask || window->mask[row]);
             if (reset) {
-                // Reset takes precedence over a hold. Bootstrap and publish
-                // only this lane in the time-major row.
-                window->reset_mask[i] = 1;
-                MslResult result = msl_batch_reset(window->owner, window->configs,
-                    window->reset_mask, observations + row - i);
-                window->reset_mask[i] = 0;
+                MslResult result = reset_window_lane(window, i, &observations[row]);
                 if (result != MSL_OK) {
                     return (MslCoreResult) result;
                 }
@@ -413,6 +430,11 @@ MslCoreResult msl_core_batch_step_window(
                 return MSL_CORE_INVALID_STATE;
             }
             msl_core_match_write_terminal(match, -1, &terminals[row]);
+#ifdef MSL_WITH_EXTENSION
+            if (window && window->extension_output) {
+                msl_extension_publish(match, window->extension_output, row, step);
+            }
+#endif
             if (window && window->fresh) {
                 window->fresh[row] = reset;
                 reset = terminals[row].done;
@@ -961,6 +983,9 @@ MslCoreResult msl_core_batch_replay_step(MslCoreBatch* batch,
         MslCoreMatch* match = &batch->matches[lane];
         // Playback can have recorded tails. Live branches stop like ordinary matches.
         if (!replay_authority && match_frozen(match)) {
+#ifdef MSL_WITH_EXTENSION
+            msl_extension_frozen(match);
+#endif
             continue;
         }
         MslCoreStageEvents events = { 0 };

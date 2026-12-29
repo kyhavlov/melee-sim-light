@@ -17,6 +17,21 @@ PPC_OBJ_DIR := $(PPC_BUILD)/obj
 NATIVE_OBJ_DIR := $(NATIVE_BUILD)/obj
 WASM_OBJ_DIR := $(WASM_BUILD)/obj
 PYTHON_OBJ_DIR := $(PYTHON_BUILD)/obj
+# Optional source extension. Its header, translation units and layout
+# generators must agree on the match type. Use a distinct build tree.
+ifneq ($(strip $(MSL_EXTENSION)),)
+ifneq ($(BUILD_ROOT),$(abspath $(BUILD_ROOT)))
+$(error Set an absolute BUILD_ROOT when using MSL_EXTENSION)
+endif
+ifeq ($(BUILD_ROOT),$(ROOT)/build/melee_core)
+$(error Set a separate absolute BUILD_ROOT when using MSL_EXTENSION)
+endif
+MSL_EXTENSION_DIR := $(abspath $(MSL_EXTENSION))
+ifeq ($(wildcard $(MSL_EXTENSION_DIR)/msl_extension.h),)
+$(error MSL_EXTENSION must contain msl_extension.h)
+endif
+MSL_EXTENSION_SRCS := $(shell find "$(MSL_EXTENSION_DIR)" -type f -name '*.c' | LC_ALL=C sort)
+endif
 NATIVE_GENERATED_DIR := $(NATIVE_BUILD)/generated
 WASM_GENERATED_DIR := $(WASM_BUILD)/generated
 WASM_LAYOUT_INCLUDE := $(WASM_GENERATED_DIR)/layout-include
@@ -187,6 +202,10 @@ PPC_MATCH_RELOC_LAYOUT_SRC := $(PPC_GENERATED_DIR)/match_reloc_layout.c
 PPC_MATCH_RELOC_LAYOUT_OBJ := $(PPC_OBJ_DIR)/generated/match_reloc_layout.o
 PPC_CORE_OBJS := $(PPC_UPSTREAM_OBJS) $(PPC_LOCAL_OBJS) \
 	$(PPC_MATCH_RELOC_LAYOUT_OBJ)
+ifneq ($(MSL_EXTENSION_DIR),)
+NATIVE_LOCAL_OBJS += $(patsubst $(MSL_EXTENSION_DIR)/%.c,$(NATIVE_OBJ_DIR)/extension/%.o,$(MSL_EXTENSION_SRCS))
+PYTHON_LOCAL_OBJS += $(patsubst $(MSL_EXTENSION_DIR)/%.c,$(PYTHON_OBJ_DIR)/extension/%.o,$(MSL_EXTENSION_SRCS))
+endif
 NATIVE_CORE_OBJS := $(NATIVE_UPSTREAM_OBJS) $(NATIVE_LOCAL_OBJS) \
 	$(NATIVE_PLATFORM_OBJS) $(NATIVE_DAT_LAYOUT_OBJ) \
 	$(NATIVE_MATCH_RELOC_LAYOUT_OBJ)
@@ -308,6 +327,9 @@ CPPFLAGS := \
 	-I$(CORE)/Runtime \
 	-I$(CORE)/extern/dolphin/include
 NATIVE_CPPFLAGS := $(CPPFLAGS) -DMSL_CORE_NATIVE -I$(NATIVE_GENERATED_DIR)
+ifneq ($(MSL_EXTENSION_DIR),)
+NATIVE_CPPFLAGS += -DMSL_WITH_EXTENSION -I$(MSL_EXTENSION_DIR)
+endif
 PYTHON_CPPFLAGS := $(NATIVE_CPPFLAGS) -DMSL_CORE_SHARED
 WASM_CPPFLAGS := $(CPPFLAGS) -I$(WASM_GENERATED_DIR) \
 	-DMSL_CORE_NATIVE -DMSL_CORE_WASM
@@ -590,6 +612,17 @@ $(NATIVE_UPSTREAM_OBJS): $(NATIVE_OBJ_DIR)/gameplay/%.o: $(CORE)/%.c
 $(NATIVE_OBJ_DIR)/%.o: $(ROOT)/%.c
 	@mkdir -p "$(@D)"
 	@"$(HOST_CC)" $(NATIVE_CPPFLAGS) $(NATIVE_CFLAGS) -MMD -MP -c "$<" -o "$@"
+
+ifneq ($(MSL_EXTENSION_DIR),)
+$(NATIVE_OBJ_DIR)/extension/%.o: $(MSL_EXTENSION_DIR)/%.c
+	@mkdir -p "$(@D)"
+	@"$(HOST_CC)" $(NATIVE_CPPFLAGS) $(NATIVE_CFLAGS) -MMD -MP -c "$<" -o "$@"
+
+$(PYTHON_OBJ_DIR)/extension/%.o: $(MSL_EXTENSION_DIR)/%.c
+	@mkdir -p "$(@D)"
+	@"$(HOST_CC)" $(PYTHON_CPPFLAGS) $(NATIVE_CFLAGS) -fPIC \
+		-fvisibility=hidden -MMD -MP -c "$<" -o "$@"
+endif
 
 $(PYTHON_UPSTREAM_OBJS): $(PYTHON_OBJ_DIR)/gameplay/%.o: $(CORE)/%.c
 	@mkdir -p "$(@D)"

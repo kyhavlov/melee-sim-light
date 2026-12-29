@@ -364,3 +364,27 @@ Constraints: one data root per process (a second root is `MSL_INVALID_STATE`), a
 one: a batch is driven from one thread at a time. Which thread does not matter; every reset and
 step rebinds the runtime's thread-local context from the batch. Without a preload nothing changes:
 each process loads the data on its first batch.
+
+### Native source extensions
+
+A project that needs match-local state or callbacks during simulation can
+build its C sources alongside the native core. The default build has no
+extension fields or calls.
+
+```sh
+make python-release MSL_EXTENSION="$PWD/extension" BUILD_ROOT="$PWD/build/custom"
+export MSL_CORE_LIBRARY="$PWD/build/custom/python-release/libmelee_core.so"
+```
+
+The extension directory supplies `msl_extension.h` and the functions in
+[`src/runtime/extension.h`](src/runtime/extension.h). All C files under
+that directory are compiled. Use a separate build directory per extension
+and rebuild against the same source revision. This interface follows the
+internal match layout and is outside the public binary ABI.
+
+Keep persistent state in `MslExtensionState`. It is copied, saved and
+restored with the match. Use `MslResetState` for values that must survive a
+reset, including when two lanes share the same initial configuration.
+Both types must be plain values without pointers. Hooks run on the batch
+thread and must avoid allocation. A window can finish one lane before it
+visits the next, so keep decisions independent across lanes.

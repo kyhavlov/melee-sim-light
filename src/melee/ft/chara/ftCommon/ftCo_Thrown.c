@@ -1,5 +1,9 @@
 #include "ftCo_Thrown.h"
 
+#ifdef MSL_WITH_EXTENSION
+#include "runtime/extension.h"
+#endif
+
 #include "ft/fighter.h"
 
 #include "ft/forward.h"
@@ -243,6 +247,9 @@ void ftCo_800DE854(Fighter_GObj* gobj)
     fp->dmg.x184c_damaged_hurtbox = 1;
     fp->dmg.x1854_collpos = collpos;
     fp->dmg.x1860_element = hit->element;
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_damage(thrower_fp, fp, hit->damage, MSL_DAMAGE_DIRECT);
+#endif
     Fighter_UnkTakeDamage_8006CC30(fp, hit->damage);
     ftColl_8007891C(thrower_gobj, gobj, hit->damage);
 }

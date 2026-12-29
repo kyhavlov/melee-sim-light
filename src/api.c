@@ -1,6 +1,9 @@
 #include "api.h"
 
-#include "runtime/batch.h"
+#include "runtime/batch_internal.h"
+#ifdef MSL_WITH_EXTENSION
+#include "runtime/extension.h"
+#endif
 #ifdef MSL_CORE_SHARED
 #include "python_api.h"
 #endif
@@ -26,16 +29,6 @@ typedef struct MslSaveHeader {
   uint8_t viewpoint_player;
   uint8_t _reserved[3];
 } MslSaveHeader;
-
-struct MslBatch {
-  MslCoreGameData* game_data;
-  MslCoreBatch* runtime;
-  MslCoreMatchConfig* configs;
-  MslCoreInput* inputs;
-  uint8_t* viewpoint_players;
-  uint8_t* step_mask;
-  uint32_t size;
-};
 
 _Static_assert(MSL_OK == MSL_CORE_OK, "result values must agree");
 _Static_assert(MSL_CHECKPOINT_PAGE_SIZE == MSL_CORE_CHECKPOINT_PAGE, "page sizes must agree");
@@ -86,7 +79,7 @@ static int supported_character(uint8_t character) {
          character == MSL_CHARACTER_ZELDA || character == MSL_CHARACTER_FALCO;
 }
 
-static int translate_config(const MslMatchConfig* source, MslCoreMatchConfig* target) {
+int msl_translate_config(const MslMatchConfig* source, MslCoreMatchConfig* target) {
   uint8_t ports[MSL_MAX_PLAYERS];
   uint32_t player;
 
@@ -448,10 +441,14 @@ MslResult msl_batch_reset(MslBatch* batch, const MslMatchConfig configs[],
   }
   for (env = 0; env < batch->size; ++env) {
     if ((reset_mask == NULL || reset_mask[env] != 0) &&
-        translate_config(&configs[env], &batch->configs[env]) != 0) {
+        msl_translate_config(&configs[env], &batch->configs[env]) != 0) {
       return MSL_INVALID_ARGUMENT;
     }
   }
+#ifdef MSL_WITH_EXTENSION
+  result = msl_extension_prepare(batch->runtime, batch->configs, reset_mask);
+  if (result != MSL_CORE_OK) return public_result(result);
+#endif
   result = msl_core_batch_reset_matches(batch->runtime, batch->configs, sizeof(batch->configs[0]),
                                         reset_mask, sizeof(reset_mask[0]));
   if (result != MSL_CORE_OK) {
@@ -474,6 +471,10 @@ MslResult msl_batch_reset(MslBatch* batch, const MslMatchConfig configs[],
   if (result != MSL_CORE_OK) {
     return public_result(result);
   }
+#ifdef MSL_WITH_EXTENSION
+  result = msl_extension_start(batch->runtime, reset_mask);
+  if (result != MSL_CORE_OK) return public_result(result);
+#endif
   return public_result(msl_core_batch_write_observation(
       batch->runtime, batch->viewpoint_players, sizeof(batch->viewpoint_players[0]), observations,
       sizeof(observations[0]), reset_mask, sizeof(reset_mask[0])));
@@ -511,7 +512,7 @@ MslResult msl_batch_step_window_ex(
     MslObservation observations[], MslTerminal terminals[], uint8_t resetting[]) {
   if (!batch || (configs == NULL) != (resetting == NULL)) return MSL_INVALID_ARGUMENT;
   MslWindow window = {.mask = step_mask, .owner = batch, .configs = configs,
-                      .fresh = resetting, .reset_mask = batch->step_mask};
+                      .fresh = resetting};
   return public_result(msl_core_batch_step_window(batch->runtime, frame_count, inputs,
       batch->viewpoint_players, observations, terminals, &window));
 }

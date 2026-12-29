@@ -75,6 +75,9 @@ def game_data_loaded() -> bool:
 class EnvBatch:
     """One single-threaded batch; independent batches may run concurrently."""
 
+    # Subclasses may add columns for native extension outputs.
+    buffer_type = Buffers
+
     __slots__ = (
         "batch_size",
         "length",
@@ -214,7 +217,7 @@ class EnvBatch:
         action_format: str = "controller",
         obs_dim: int = 0,
     ) -> Buffers:
-        return Buffers.empty(
+        return self.buffer_type.empty(
             self.length,
             self.batch_size,
             self.num_players,

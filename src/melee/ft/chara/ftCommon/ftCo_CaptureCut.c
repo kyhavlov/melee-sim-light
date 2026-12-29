@@ -1,5 +1,9 @@
 #include "ftCo_CaptureCut.h"
 
+#ifdef MSL_WITH_EXTENSION
+#include "runtime/extension.h"
+#endif
+
 #include "ftCo_Throw.h"
 #include "placeholder.h"
 #include "platform.h"
@@ -263,6 +267,9 @@ void ftCo_800DCFD4(Fighter_GObj* gobj)
     fp->dmg.x1860_element = hit->element;
 
     ftColl_80078710(fp->victim_gobj, gobj, &fp->dmg.facing_dir_1);
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_damage(victim_fp, fp, hit->damage, MSL_DAMAGE_DIRECT);
+#endif
     Fighter_UnkTakeDamage_8006CC30(fp, hit->damage);
     ftCo_Damage_CalcKnockback(fp);
     ftCo_8008E908(gobj, 0.0F);

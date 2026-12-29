@@ -593,6 +593,9 @@ int msl_core_match_write_observation(const MslCoreMatch* match,
     item_count = msl_core_write_items_into_zeroed(match, output->items);
     canonicalize_production_items(output->items, item_count);
     write_match_time(match, output);
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_observe(match, output);
+#endif
     return 0;
 }
 
@@ -673,6 +676,9 @@ int msl_core_match_write_observation_from_compare(
            source + offsetof(MslCoreCompare, items), sizeof(compare->items));
     msl_core_canonicalize_production_items(output->items);
     write_match_time(match, output);
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_observe(match, output);
+#endif
     return 0;
 }
 
@@ -718,4 +724,7 @@ void msl_core_match_write_terminal(const MslCoreMatch* match,
     out[offsetof(MslCoreTerminal, alive_count)] = alive_count;
     out[offsetof(MslCoreTerminal, alive_team_count)] = alive_teams;
     out[offsetof(MslCoreTerminal, team_alive_mask)] = team_mask;
+#ifdef MSL_WITH_EXTENSION
+    msl_extension_terminal(match, output);
+#endif
 }

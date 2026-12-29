@@ -11,6 +11,9 @@
 #include "runtime/relocation.h"
 #include "runtime/source_state.h"
 #include "runtime/wire.h"
+#ifdef MSL_WITH_EXTENSION
+#include "runtime/extension.h"
+#endif
 #ifdef MSL_CORE_NATIVE
 #include "platform/native_dat.h"
 #endif
@@ -118,9 +121,13 @@ typedef struct MslCoreMatch {
     float follower_output_pos_y[MSL_CORE_MAX_PLAYERS];
     uint8_t follower_output_render_visibility[MSL_CORE_MAX_PLAYERS];
     uint32_t random_seed;
+#ifdef MSL_WITH_EXTENSION
+    MslExtensionState extension;
+#endif
     MslCoreCompare output;
 } MslCoreMatch;
 
+void msl_core_match_bind(MslCoreMatch* match);
 int msl_core_game_data_init(MslCoreGameData* game_data, const char* data_root);
 void msl_core_game_data_deinit(MslCoreGameData* game_data);
 int msl_core_match_init(MslCoreMatch* match, const MslCoreGameData* game_data,
