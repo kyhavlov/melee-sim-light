@@ -1,3 +1,4 @@
+#include "runtime/fighter_pose.h"
 #include "ftdynamics.h"
 
 #include <placeholder.h>
@@ -72,6 +73,7 @@ void ftCo_8009CB40(Fighter* fp, ssize_t bone_idx, bool arg2, s32 count)
                     temp_jobj = data->desc.lb_unk0.jobj;
                     HSD_JObjSetScale(temp_jobj, &data->desc.lb_unk0.scale);
                 }
+                msl_pose_invalidate_body(fp->parts[bone_id].joint);
                 msl_fighter_set_part_flag_b0(fp, bone_id, inverse_flag);
             } else {
                 if (flag != 0 && !msl_fighter_part_flag_b0(fp, bone_id)) {
@@ -88,6 +90,7 @@ void ftCo_8009CB40(Fighter* fp, ssize_t bone_idx, bool arg2, s32 count)
                     temp_jobj = data->desc.lb_unk0.jobj;
                     HSD_JObjSetScale(temp_jobj, &data->desc.lb_unk0.scale);
                 }
+                msl_pose_invalidate_body(fp->parts[bone_id].joint);
                 msl_fighter_set_part_flag_b0(fp, bone_id, flag);
             }
             if (msl_fighter_part_flag_b0(fp, bone_id)) {
@@ -458,6 +461,7 @@ void ftCo_8009D81C(Fighter* fp)
         }
 #endif
         BoneDynamicsDesc* target = &fp->dynamic_bone_sets[fp->dynamics_num++];
+        msl_pose_invalidate_body(fp->parts[bone_id].joint);
         msl_fighter_set_part_flag_b0(fp, bone_id, true);
         lb_8000FD48(joint, &target->dyn_desc, source->dyn_desc.count);
         target->bone_id = FtPart_TopN;
@@ -612,6 +616,7 @@ void ftCo_8009DB50(Fighter* fp)
         for (i = 0; i < fp->dynamics_num; i++) {
             s32 bone_id =
                 hat->hat_dynamics[4]->ftDynamicBones->array[i].bone_id;
+            msl_pose_invalidate_body(fp->parts[bone_id].joint);
             msl_fighter_set_part_flag_b0(fp, bone_id, true);
             lb_8000FD48(
                 fp->parts[bone_id].joint, &fp->dynamic_bone_sets[i].dyn_desc,
@@ -762,10 +767,12 @@ enum_t ftCo_8009E318(Fighter_GObj* gobj, enum Fighter_Part arg1, f32 arg2)
         {
             if (cur->desc.lb_unk0.jobj == part_jobj) {
                 if (msl_fighter_part_flag_b0(fp, arg1)) {
+                    msl_pose_invalidate_body(fp->parts[arg1].joint);
                     msl_fighter_set_part_flag_b0(fp, arg1, false);
                     fp->dynamic_bone_sets[i].bone_id = j + 1;
                     goto exit_true;
                 } else {
+                    msl_pose_invalidate_body(fp->parts[arg1].joint);
                     msl_fighter_set_part_flag_b0(fp, arg1, true);
                     fp->dynamic_bone_sets[i].bone_id = j;
                     goto exit_false;

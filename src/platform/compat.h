@@ -6,6 +6,12 @@
 
 #define MSL_CORE_HOSTED 1
 
+// Keep the 32-bit guest layout for PPC and WebAssembly. The host joint
+// layout and compact pose commands don't require a particular SIMD ISA.
+#if defined(MSL_CORE_NATIVE) && UINTPTR_MAX > UINT32_MAX
+#define MSL_NATIVE_POSE 1
+#endif
+
 // The decomp's MSL stddef supplies this spelling transitively. Hosted libc
 // does not, while several exact translation units use it directly.
 typedef unsigned int usize_t;

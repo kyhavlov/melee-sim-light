@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 #define ENVS 8
-#define MAX_REGIONS 10
+#define MAX_REGIONS 12
 #define MAX_SITES 4096
 #define MAX_PENDING 8
 #define FRAMES 10
@@ -249,9 +249,13 @@ int main(int argc, char** argv)
                pose->program_count * sizeof(*pose->programs));
     add_region("pose-nodes", pose->nodes, pose->node_count * sizeof(*pose->nodes));
     add_region("pose-values", pose->values,
-               pose->value_count * sizeof(*pose->values));
+               (pose->value_count + 16) * sizeof(*pose->values));
     add_region("pose-tracks", pose->track_nodes,
                pose->track_node_count * sizeof(*pose->track_nodes));
+    add_region("offsets", pose->curve_offsets,
+               pose->track_node_count * sizeof(*pose->curve_offsets));
+    add_region("curves", pose->curves,
+               pose->curve_count * sizeof(*pose->curves));
     add_region("pose-hash", pose->program_hash,
                (pose->program_hash_mask + 1) * sizeof(*pose->program_hash));
 

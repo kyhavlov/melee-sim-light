@@ -2,7 +2,7 @@
 
 The public native surface is declared in [`src/api.h`](src/api.h). One `MslBatch` owns its mutable environments
 and initialization-only scratch; the immutable game data is loaded once per process (one data root
-per process) and shared by every batch. All runtime arrays are contiguous and have
+per process) and shared by every batch. Arrays are contiguous. A single frame has
 `msl_batch_size(batch)` rows.
 
 Different batches can run concurrently on separate threads, including creation and destruction.
@@ -24,6 +24,8 @@ Use each batch from one thread at a time; synchronize both batches when copying 
 `data_root` may be the extraction root or its `raw/` directory. A `NULL` reset mask selects every
 environment; otherwise each nonzero byte selects its corresponding row. Save artifacts include the
 complete gameplay state plus public episode/viewpoint metadata and can restore into any index.
+Save and restore with the same build and game data. The native pose layout changed,
+so saves from previous builds must be regenerated.
 
 ## Python API
 

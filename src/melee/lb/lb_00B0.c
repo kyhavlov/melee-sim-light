@@ -174,9 +174,12 @@ void lb_8000B4FC(HSD_JObj* jobj, HSD_Joint* joint)
     if (jobj == NULL || joint == NULL) {
         return;
     }
-    jobj->rotate.x = joint->rotation.x;
-    jobj->rotate.y = joint->rotation.y;
-    jobj->rotate.z = joint->rotation.z;
+#ifdef MSL_NATIVE_POSE
+    if (jobj->msl_local & MSL_POSE_DEFERRED)
+        msl_pose_demand(jobj);
+    jobj->msl_local = 0;
+#endif
+    memcpy(&jobj->rotate, &joint->rotation, sizeof(Vec3));
     jobj->scale = joint->scale;
     jobj->translate = joint->position;
     HSD_JObjClearFlags(jobj, JOBJ_USE_QUATERNION);
@@ -190,9 +193,12 @@ void lb_8000B5DC(HSD_JObj* jobj, HSD_Joint* joint)
     if (jobj == NULL || joint == NULL) {
         return;
     }
-    jobj->rotate.x = joint->rotation.x;
-    jobj->rotate.y = joint->rotation.y;
-    jobj->rotate.z = joint->rotation.z;
+#ifdef MSL_NATIVE_POSE
+    if (jobj->msl_local & MSL_POSE_DEFERRED)
+        msl_pose_demand(jobj);
+    jobj->msl_local = 0;
+#endif
+    memcpy(&jobj->rotate, &joint->rotation, sizeof(Vec3));
     jobj->translate = joint->position;
     HSD_JObjClearFlags(jobj, JOBJ_USE_QUATERNION);
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
@@ -228,9 +234,12 @@ void lb_8000B804(HSD_JObj* jobj, HSD_Joint* joint)
     if (jobj == NULL || joint == NULL) {
         return;
     }
-    jobj->rotate.x = joint->rotation.x;
-    jobj->rotate.y = joint->rotation.y;
-    jobj->rotate.z = joint->rotation.z;
+#ifdef MSL_NATIVE_POSE
+    if (jobj->msl_local & MSL_POSE_DEFERRED)
+        msl_pose_demand(jobj);
+    jobj->msl_local = 0;
+#endif
+    memcpy(&jobj->rotate, &joint->rotation, sizeof(Vec3));
     jobj->scale = joint->scale;
     jobj->translate = joint->position;
     HSD_JObjClearFlags(jobj, JOBJ_USE_QUATERNION);
@@ -553,30 +562,34 @@ void lb_8000C490(HSD_JObj* jobj1, HSD_JObj* jobj2, HSD_JObj* arg2, float arg8,
     is_quat_1 = HSD_JObjGetFlags(jobj1) & 0x20000;
     is_quat_2 = HSD_JObjGetFlags(jobj2) & 0x20000;
     if (!is_quat_1 && !is_quat_2) {
-        dx = jobj1->rotate.x - jobj2->rotate.x;
-        dy = jobj1->rotate.y - jobj2->rotate.y;
-        dz = jobj1->rotate.z - jobj2->rotate.z;
+        dx = msl_rotation_owner(jobj1)->rotate.x -
+             msl_rotation_owner(jobj2)->rotate.x;
+        dy = msl_rotation_owner(jobj1)->rotate.y -
+             msl_rotation_owner(jobj2)->rotate.y;
+        dz = msl_rotation_owner(jobj1)->rotate.z -
+             msl_rotation_owner(jobj2)->rotate.z;
         if (ABS(dx) <= 0.0001f && ABS(dy) <= 0.0001f && ABS(dz) <= 0.0001f) {
-            arg2->rotate = jobj1->rotate;
+            msl_rotation_owner(arg2)->rotate =
+                msl_rotation_owner(jobj1)->rotate;
             HSD_JObjClearFlags(arg2, 0x20000);
             HSD_JObjSetFlags(arg2, 0x40);
             return;
         }
     }
     if (is_quat_1) {
-        quat1 = jobj1->rotate;
+        quat1 = msl_rotation_owner(jobj1)->rotate;
     } else {
-        sp60.x = jobj1->rotate.x;
-        sp60.y = jobj1->rotate.y;
-        sp60.z = jobj1->rotate.z;
+        sp60.x = msl_rotation_owner(jobj1)->rotate.x;
+        sp60.y = msl_rotation_owner(jobj1)->rotate.y;
+        sp60.z = msl_rotation_owner(jobj1)->rotate.z;
         EulerToQuat(&sp60, &quat1);
     }
     if (is_quat_2) {
-        quat2 = jobj2->rotate;
+        quat2 = msl_rotation_owner(jobj2)->rotate;
     } else {
-        sp54.x = jobj2->rotate.x;
-        sp54.y = jobj2->rotate.y;
-        sp54.z = jobj2->rotate.z;
+        sp54.x = msl_rotation_owner(jobj2)->rotate.x;
+        sp54.y = msl_rotation_owner(jobj2)->rotate.y;
+        sp54.z = msl_rotation_owner(jobj2)->rotate.z;
         EulerToQuat(&sp54, &quat2);
     }
 
@@ -599,13 +612,21 @@ void lb_8000C490(HSD_JObj* jobj1, HSD_JObj* jobj2, HSD_JObj* arg2, float arg8,
         quat2.z = -quat2.z;
         quat2.w = -quat2.w;
     }
-    HSD_QuatLib_8037EF28(&quat1, &quat2, &arg2->rotate, arg9);
+    HSD_QuatLib_8037EF28(&quat1, &quat2, &msl_rotation_owner(arg2)->rotate,
+                         arg9);
     HSD_JObjSetFlags(arg2, 0x20000U);
     HSD_JObjSetFlags(arg2, 0x40U);
 }
 
 void lbCopyJObjSRT(HSD_JObj* src, HSD_JObj* dst)
 {
+#ifdef MSL_NATIVE_POSE
+    if (src->msl_local & MSL_POSE_DEFERRED)
+        msl_pose_demand(src);
+    if (dst->msl_local & MSL_POSE_DEFERRED)
+        msl_pose_demand(dst);
+    dst->msl_local = src->msl_local;
+#endif
     dst->rotate = src->rotate;
     dst->scale = src->scale;
     dst->translate = src->translate;
@@ -662,18 +683,18 @@ void lb_8000C868(HSD_Joint* arg0, HSD_JObj* arg1, HSD_JObj* arg2, float arg8,
         __fmadds(arg0->scale.z, arg8, arg1->scale.z * arg9);
     temp_r31 = HSD_JObjGetFlags(arg1) & 0x20000;
     if (temp_r31 == 0) {
-        temp_f5 = arg0->rotation.x - arg1->rotate.x;
-        temp_f3 = arg0->rotation.y - arg1->rotate.y;
-        temp_f2 = arg0->rotation.z - arg1->rotate.z;
+        temp_f5 = arg0->rotation.x - msl_rotation_owner(arg1)->rotate.x;
+        temp_f3 = arg0->rotation.y - msl_rotation_owner(arg1)->rotate.y;
+        temp_f2 = arg0->rotation.z - msl_rotation_owner(arg1)->rotate.z;
         phi_f1 = temp_f5 < 0 ? -temp_f5 : temp_f5;
         if (phi_f1 <= 1e-4F) {
             phi_f1_2 = temp_f3 < 0 ? -temp_f3 : temp_f3;
             if (phi_f1_2 <= 1e-4F) {
                 phi_f1_3 = temp_f2 < 0 ? -temp_f2 : temp_f2;
                 if (phi_f1_3 <= 1e-4F) {
-                    arg2->rotate.x = arg0->rotation.x;
-                    arg2->rotate.y = arg0->rotation.y;
-                    arg2->rotate.z = arg0->rotation.z;
+                    msl_rotation_owner(arg2)->rotate.x = arg0->rotation.x;
+                    msl_rotation_owner(arg2)->rotate.y = arg0->rotation.y;
+                    msl_rotation_owner(arg2)->rotate.z = arg0->rotation.z;
                     HSD_JObjClearFlags(arg2, 0x20000U);
                     HSD_JObjSetFlags(arg2, 0x40U);
                     return;
@@ -690,11 +711,11 @@ void lb_8000C868(HSD_Joint* arg0, HSD_JObj* arg1, HSD_JObj* arg2, float arg8,
     EulerToQuat(&spC0, &spA4);
 #endif
     if (temp_r31 != 0) {
-        sp94 = arg1->rotate;
+        sp94 = msl_rotation_owner(arg1)->rotate;
     } else {
-        spB4.x = arg1->rotate.x;
-        spB4.y = arg1->rotate.y;
-        spB4.z = arg1->rotate.z;
+        spB4.x = msl_rotation_owner(arg1)->rotate.x;
+        spB4.y = msl_rotation_owner(arg1)->rotate.y;
+        spB4.z = msl_rotation_owner(arg1)->rotate.z;
         EulerToQuat(&spB4, (Quaternion*) &sp94);
     }
 
@@ -714,7 +735,7 @@ void lb_8000C868(HSD_Joint* arg0, HSD_JObj* arg1, HSD_JObj* arg2, float arg8,
         sp94.z = -sp94.z;
         sp94.w = -sp94.w;
     }
-    HSD_QuatLib_8037EF28(&spA4, &sp94, &arg2->rotate, arg9);
+    HSD_QuatLib_8037EF28(&spA4, &sp94, &msl_rotation_owner(arg2)->rotate, arg9);
     HSD_JObjSetFlags(arg2, 0x20000U);
     HSD_JObjSetFlags(arg2, 0x40U);
 }
@@ -822,7 +843,8 @@ static void msl_blend_quaternion_batch(Quaternion* first, Quaternion* second,
             general_joint[general_count] = (uint8_t) i;
             first_weights[general_count++] = cosom;
         } else {
-            HSD_QuatLib_8037EF28(&first[i], &second[i], &output[i]->rotate,
+            HSD_QuatLib_8037EF28(&first[i], &second[i],
+                                 &msl_rotation_owner(output[i])->rotate,
                                  weight);
             msl_blend_set_flags(output[i], true);
         }
@@ -833,13 +855,13 @@ static void msl_blend_quaternion_batch(Quaternion* first, Quaternion* second,
         size_t joint = general_joint[i];
         float sp = first_weights[i];
         float sq = second_weights[i];
-        output[joint]->rotate.x =
+        msl_rotation_owner(output[joint])->rotate.x =
             __fmadds(sp, first[joint].x, sq * second[joint].x);
-        output[joint]->rotate.y =
+        msl_rotation_owner(output[joint])->rotate.y =
             __fmadds(sp, first[joint].y, sq * second[joint].y);
-        output[joint]->rotate.z =
+        msl_rotation_owner(output[joint])->rotate.z =
             __fmadds(sp, first[joint].z, sq * second[joint].z);
-        output[joint]->rotate.w =
+        msl_rotation_owner(output[joint])->rotate.w =
             __fmadds(sp, first[joint].w, sq * second[joint].w);
         msl_blend_set_flags(output[joint], true);
     }
@@ -879,15 +901,15 @@ void msl_lb_blend_joint_batch(HSD_Joint* const* authored,
         joint->scale.z = __fmadds(source->scale.z, authored_weight,
                                  joint->scale.z * live_weight);
         if (!is_quaternion) {
-            dx = source->rotation.x - joint->rotate.x;
-            dy = source->rotation.y - joint->rotate.y;
-            dz = source->rotation.z - joint->rotate.z;
+            dx = source->rotation.x - msl_rotation_owner(joint)->rotate.x;
+            dy = source->rotation.y - msl_rotation_owner(joint)->rotate.y;
+            dz = source->rotation.z - msl_rotation_owner(joint)->rotate.z;
             if (fabsf(dx) <= 1e-4F && fabsf(dy) <= 1e-4F &&
                 fabsf(dz) <= 1e-4F)
             {
-                joint->rotate.x = source->rotation.x;
-                joint->rotate.y = source->rotation.y;
-                joint->rotate.z = source->rotation.z;
+                msl_rotation_owner(joint)->rotate.x = source->rotation.x;
+                msl_rotation_owner(joint)->rotate.y = source->rotation.y;
+                msl_rotation_owner(joint)->rotate.z = source->rotation.z;
                 msl_blend_set_flags(joint, false);
                 active[i] = 0;
                 continue;
@@ -896,9 +918,10 @@ void msl_lb_blend_joint_batch(HSD_Joint* const* authored,
         active[i] = 1;
         source_quats[i] = *msl_native_joint_quaternion(source);
         if (is_quaternion) {
-            live_quats[i] = joint->rotate;
+            live_quats[i] = msl_rotation_owner(joint)->rotate;
         } else {
-            euler_rotations[euler_count] = (const Vec3*) &joint->rotate;
+            euler_rotations[euler_count] =
+                (const Vec3*)&msl_rotation_owner(joint)->rotate;
             euler_outputs[euler_count] = &live_quats[i];
             ++euler_count;
         }
@@ -943,13 +966,17 @@ void msl_lb_blend_jobj_batch(HSD_JObj* const* first,
         rhs->scale.z = __fmadds(lhs->scale.z, first_weight,
                                 rhs->scale.z * second_weight);
         if (!lhs_quat && !rhs_quat) {
-            dx = lhs->rotate.x - rhs->rotate.x;
-            dy = lhs->rotate.y - rhs->rotate.y;
-            dz = lhs->rotate.z - rhs->rotate.z;
+            dx = msl_rotation_owner(lhs)->rotate.x -
+                 msl_rotation_owner(rhs)->rotate.x;
+            dy = msl_rotation_owner(lhs)->rotate.y -
+                 msl_rotation_owner(rhs)->rotate.y;
+            dz = msl_rotation_owner(lhs)->rotate.z -
+                 msl_rotation_owner(rhs)->rotate.z;
             if (fabsf(dx) <= 1e-4F && fabsf(dy) <= 1e-4F &&
                 fabsf(dz) <= 1e-4F)
             {
-                rhs->rotate = lhs->rotate;
+                msl_rotation_owner(rhs)->rotate =
+                    msl_rotation_owner(lhs)->rotate;
                 msl_blend_set_flags(rhs, false);
                 active[i] = 0;
                 continue;
@@ -957,15 +984,17 @@ void msl_lb_blend_jobj_batch(HSD_JObj* const* first,
         }
         active[i] = 1;
         if (lhs_quat) {
-            first_quats[i] = lhs->rotate;
+            first_quats[i] = msl_rotation_owner(lhs)->rotate;
         } else {
-            euler_rotations[euler_count] = (const Vec3*) &lhs->rotate;
+            euler_rotations[euler_count] =
+                (const Vec3*)&msl_rotation_owner(lhs)->rotate;
             euler_outputs[euler_count++] = &first_quats[i];
         }
         if (rhs_quat) {
-            second_quats[i] = rhs->rotate;
+            second_quats[i] = msl_rotation_owner(rhs)->rotate;
         } else {
-            euler_rotations[euler_count] = (const Vec3*) &rhs->rotate;
+            euler_rotations[euler_count] =
+                (const Vec3*)&msl_rotation_owner(rhs)->rotate;
             euler_outputs[euler_count++] = &second_quats[i];
         }
     }

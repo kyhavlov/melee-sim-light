@@ -208,7 +208,7 @@ void lb_8000FD48(HSD_JObj* jobj, DynamicsDesc* desc, size_t max_count)
         HSD_JObjSetupMatrix(jobj);
 
         prev->desc.lb_unk0.jobj = jobj;
-        prev->desc.lb_unk0.rotate = jobj->rotate;
+        prev->desc.lb_unk0.rotate = msl_rotation_owner(jobj)->rotate;
         prev->desc.lb_unk0.scale = jobj->scale;
         prev->desc.lb_unk0.translate = jobj->translate;
         prev->desc.lb_unk0.unk_2C.x = jobj->mtx[0][3];
@@ -710,7 +710,7 @@ void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
         PSMTXConcat(bone_mtx, temp_mtx, constrained_mtx);
 
         /* Build rotation from jobj euler rotation */
-        lbVector_CreateEulerMatrix(temp_mtx, &jobj->rotate);
+        lbVector_CreateEulerMatrix(temp_mtx, &msl_rotation_owner(jobj)->rotate);
         PSMTXConcat(bone_mtx, temp_mtx, bone_mtx);
 
         /* Build scale matrix and concat */
@@ -743,9 +743,8 @@ void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
         /* Compute current bone direction */
 #ifdef MSL_CORE_HOSTED
         msl_dynamics_build_direction(
-            parent_mtx, &jobj->rotate, &jobj->scale,
-            &cur->desc.lb_unk0.unk_2C, &jobj->child->translate,
-            &current_dir);
+            parent_mtx, &msl_rotation_owner(jobj)->rotate, &jobj->scale,
+            &cur->desc.lb_unk0.unk_2C, &jobj->child->translate, &current_dir);
 #else
         PSMTXMultVec(bone_mtx, &jobj->child->translate, &current_dir);
         current_dir.x -= cur->desc.lb_unk0.unk_2C.x;
@@ -1099,6 +1098,31 @@ void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
             PSVECCrossProduct(&current_dir, &link_dir, &cross_vec);
             lbVector_Normalize(&cross_vec);
 
+            /* Update JObj rotation via quaternion if angle is significant */
+            if (!(angle_diff < 0.00001f && angle_diff > -0.00001f)) {
+#ifdef MSL_CORE_HOSTED
+                msl_dynamics_parent_axis(parent_mtx, &cross_vec, &local_axis);
+#else
+                PSMTXTranspose(parent_mtx, bone_mtx);
+                PSMTXMultVec(bone_mtx, &cross_vec, &local_axis);
+#endif
+                if (local_axis.x >= 0.00001f || local_axis.x <= -0.00001f ||
+                    local_axis.y >= 0.00001f || local_axis.y <= -0.00001f ||
+                    local_axis.z >= 0.00001f || local_axis.z <= -0.00001f) {
+                    HSD_QuatLib_8037ECE0(&local_axis, &angle_quat, angle_diff);
+                    euler_angles.x = msl_rotation_owner(jobj)->rotate.x;
+                    euler_angles.y = msl_rotation_owner(jobj)->rotate.y;
+                    euler_angles.z = msl_rotation_owner(jobj)->rotate.z;
+                    EulerToQuat((Vec3*)&euler_angles, &euler_quat);
+                    HSD_QuatLib_8037EC4C(&angle_quat, &euler_quat,
+                                         &result_quat);
+                    PSMTXQuat(bone_mtx, &result_quat);
+                    HSD_QuatLib_8037EB28(bone_mtx, (Vec3*)&euler_angles);
+                    HSD_JObjSetRotation(jobj, &euler_angles);
+                    HSD_JObjClearFlagsAll(jobj, 0x20000U);
+                }
+            }
+
             /* Rotate current_dir by angle_diff */
             {
                 Vec3 adj_dir = current_dir;
@@ -1143,31 +1167,6 @@ void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
             }
         }
 
-        /* Update JObj rotation via quaternion if angle is significant */
-        if (!(angle_diff < 0.00001f && angle_diff > -0.00001f)) {
-#ifdef MSL_CORE_HOSTED
-            msl_dynamics_parent_axis(parent_mtx, &cross_vec, &local_axis);
-#else
-            PSMTXTranspose(parent_mtx, bone_mtx);
-            PSMTXMultVec(bone_mtx, &cross_vec, &local_axis);
-#endif
-            if (local_axis.x >= 0.00001f || local_axis.x <= -0.00001f ||
-                local_axis.y >= 0.00001f || local_axis.y <= -0.00001f ||
-                local_axis.z >= 0.00001f || local_axis.z <= -0.00001f)
-            {
-                HSD_QuatLib_8037ECE0(&local_axis, &angle_quat, angle_diff);
-                euler_angles.x = jobj->rotate.x;
-                euler_angles.y = jobj->rotate.y;
-                euler_angles.z = jobj->rotate.z;
-                EulerToQuat((Vec3*) &euler_angles, &euler_quat);
-                HSD_QuatLib_8037EC4C(&angle_quat, &euler_quat, &result_quat);
-                PSMTXQuat(bone_mtx, &result_quat);
-                HSD_QuatLib_8037EB28(bone_mtx, (Vec3*) &euler_angles);
-                HSD_JObjSetRotation(jobj, &euler_angles);
-                HSD_JObjClearFlagsAll(jobj, 0x20000U);
-            }
-        }
-
         /* Dominant axis damping */
         {
             s32 axis = cur->desc.lb_unk0.unk_54;
@@ -1188,11 +1187,12 @@ void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
 
         /* Update parent matrix for next iteration */
 #ifdef MSL_CORE_HOSTED
-        msl_dynamics_build_basis(parent_mtx, &jobj->translate, &jobj->rotate,
+        msl_dynamics_build_basis(parent_mtx, &jobj->translate,
+                                 &msl_rotation_owner(jobj)->rotate,
                                  &jobj->scale, NULL, parent_mtx);
 #else
         PSMTXConcat(parent_mtx, trans_mtx, parent_mtx);
-        lbVector_CreateEulerMatrix(temp_mtx, &jobj->rotate);
+        lbVector_CreateEulerMatrix(temp_mtx, &msl_rotation_owner(jobj)->rotate);
         PSMTXConcat(parent_mtx, temp_mtx, parent_mtx);
         PSMTXConcat(parent_mtx, scale_mtx, parent_mtx);
 #endif
@@ -1210,7 +1210,7 @@ void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
     PSMTXTrans(temp_mtx, jobj->translate.x, jobj->translate.y,
                jobj->translate.z);
     PSMTXConcat(parent_mtx, temp_mtx, parent_mtx);
-    lbVector_CreateEulerMatrix(temp_mtx, &jobj->rotate);
+    lbVector_CreateEulerMatrix(temp_mtx, &msl_rotation_owner(jobj)->rotate);
     PSMTXConcat(parent_mtx, temp_mtx, parent_mtx);
     PSMTXScale(temp_mtx, jobj->scale.x, jobj->scale.y, jobj->scale.z);
     PSMTXConcat(parent_mtx, temp_mtx, parent_mtx);

@@ -382,14 +382,19 @@ void ftAnim_8006E9B4(Fighter_GObj* gobj)
 
     jobj = GET_JOBJ(gobj);
     if (fp->x8A4_animBlendFrames == 0.0F) {
-        HSD_JObjClearFlagsAll(jobj, JOBJ_USE_QUATERNION);
-        if (Fighter_AnimFlag(fp, 0)) {
-            ftAnim_8006E054(
-                fp, jobj,
-                fp->parts[ftParts_GetBoneIndex(fp, FtPart_TransN)].joint,
-                fp->parts[ftParts_GetBoneIndex(fp, 0x35)].joint);
-        } else {
-            ftAnim_8006E7B8(fp, FtPart_TopN);
+        bool advanced = !Fighter_AnimFlag(fp, 0) && fp->kind != FTKIND_KIRBY &&
+                        fp->parts[FtPart_TopN].joint == jobj &&
+                        msl_pose_tick_body(jobj, false);
+        if (!advanced) {
+            HSD_JObjClearFlagsAll(jobj, JOBJ_USE_QUATERNION);
+            if (Fighter_AnimFlag(fp, 0)) {
+                ftAnim_8006E054(
+                    fp, jobj,
+                    fp->parts[ftParts_GetBoneIndex(fp, FtPart_TransN)].joint,
+                    fp->parts[ftParts_GetBoneIndex(fp, 0x35)].joint);
+            } else {
+                ftAnim_8006E7B8(fp, FtPart_TopN);
+            }
         }
     } else {
         anim_jobj = fp->x8AC_animSkeleton;
@@ -412,7 +417,8 @@ void ftAnim_8006E9B4(Fighter_GObj* gobj)
                 fp->parts[ftParts_GetBoneIndex(fp, FtPart_TransN)].x4_jobj2,
                 fp->parts[ftParts_GetBoneIndex(fp, 0x35)].joint);
         } else {
-            HSD_JObjAnimAll(anim_jobj);
+            if (!msl_pose_tick_body(anim_jobj, true))
+                HSD_JObjAnimAll(anim_jobj);
         }
         if (blend_t_inv) {
             ftAnim_8006FE9C(fp, FtPart_TransN, blend_t, blend_t_inv);
@@ -475,14 +481,23 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
     ftAnim_80070758(anim_jobj);
     if (anim_blend_frames == 0) {
         ftAnim_8006FA58(fp, FtPart_TransN, fp->x108_costume_joint->child);
-        ftAnim_8006FE08(fp, false);
-        ftAnim_80070710(root_jobj, anim_start);
-        if (Fighter_AnimFlag(fp, 1)) {
-            HSD_ForeachAnim(root_jobj, JOBJ_TYPE, mask, HSD_AObjSetFlags,
-                            AOBJ_ARG_AU, AOBJ_LOOP);
+#ifdef MSL_NATIVE_POSE
+        if (fp->kind == Fighter_AnimSourceKind(fp) &&
+            fp->kind != FTKIND_KIRBY) {
+            msl_pose_begin(fp, anim_start, anim_rate,
+                           Fighter_AnimFlag(fp, 1) != 0);
+        } else
+#endif
+        {
+            ftAnim_8006FE08(fp, false);
+            ftAnim_80070710(root_jobj, anim_start);
+            if (Fighter_AnimFlag(fp, 1)) {
+                HSD_ForeachAnim(root_jobj, JOBJ_TYPE, mask, HSD_AObjSetFlags,
+                                AOBJ_ARG_AU, AOBJ_LOOP);
+            }
+            HSD_ForeachAnim(root_jobj, JOBJ_TYPE, mask, HSD_AObjSetRate,
+                            AOBJ_ARG_AF, anim_rate);
         }
-        HSD_ForeachAnim(root_jobj, JOBJ_TYPE, mask, HSD_AObjSetRate,
-                        AOBJ_ARG_AF, anim_rate);
     } else {
         ftAnim_8006FB88(fp, FtPart_TransN, fp->x108_costume_joint->child);
         ftAnim_8006FE08(fp, true);
@@ -499,6 +514,12 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
         HSD_ForeachAnim(root_jobj, JOBJ_TYPE, mask, HSD_AObjSetRate,
                         AOBJ_ARG_AF, anim_rate);
     }
+#ifdef MSL_NATIVE_POSE
+    if (!Fighter_AnimFlag(fp, 0) && fp->kind != FTKIND_KIRBY &&
+        anim_rate == 1.0F) {
+        msl_pose_compile_body(anim_blend_frames == 0 ? root_jobj : anim_jobj);
+    }
+#endif
     fp->x8A4_animBlendFrames = anim_blend_frames;
     fp->x8A8_anim_frame = 0;
 }
@@ -757,6 +778,10 @@ void ftAnim_8006F4C8(Fighter* fp, bool do_blending, FigaTree* tree)
     cur_track = tree->tracks;
 
     flags = Fighter_AnimSourceParts(fp);
+#ifdef MSL_NATIVE_POSE
+    uint16_t token = msl_fighter_pose_program_token(tree) - 1;
+    unsigned ix = 0;
+#endif
 
     while (*cur_node != -1) {
         while (!fp->parts[i].flags_b1) {
@@ -778,12 +803,20 @@ void ftAnim_8006F4C8(Fighter* fp, bool do_blending, FigaTree* tree)
         }
         if (msl_fighter_part_can_animate(fp, i)) {
             HSD_JObj* jobj = get_part_joint(fp, i, do_blending);
+#ifdef MSL_NATIVE_POSE
+            if (*cur_node)
+                msl_pose_attach(jobj, tree, token, ix);
+#else
             ftAnim_AttachAll(jobj, tree, cur_track, *cur_node);
+#endif
         }
 
         {
             s8 frames = *cur_node++;
             i++;
+#ifdef MSL_NATIVE_POSE
+            ix++;
+#endif
             cur_track += frames;
         }
     }
@@ -1436,6 +1469,7 @@ void ftAnim_80070904(Fighter* fp, Fighter_Part start, HSD_AnimJoint* animjoint)
             HSD_JObjClearFlags(jobj, 0x20000);
             HSD_JObjReqAnimByFlags(jobj, 1, 0.0F);
             HSD_JObjAnim(jobj);
+            msl_pose_invalidate_body(fp->parts[i].joint);
             msl_fighter_set_part_flag_b5(fp, i, true);
         }
         i++;
@@ -1552,6 +1586,7 @@ static inline void some_inline(Fighter* fp, int start,
         }
 
         if (msl_fighter_part_flag_b5(fp, i)) {
+            msl_pose_invalidate_body(fp->parts[i].joint);
             msl_fighter_set_part_flag_b5(fp, i, false);
         }
 
@@ -1612,6 +1647,7 @@ void ftAnim_80070F28(HSD_GObj* gobj)
 
             for (j = 0; j < data->x2; j++) {
                 u8 part_idx = parts_list[j];
+                msl_pose_invalidate_body(fp->parts[part_idx].joint);
                 msl_fighter_set_part_flag_b5(fp, part_idx, false);
             }
             slot->x11 = -1;

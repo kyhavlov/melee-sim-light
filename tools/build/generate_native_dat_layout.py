@@ -279,6 +279,11 @@ class PairBuilder:
         if src_tag in {"DW_TAG_structure_type", "DW_TAG_union_type"}:
             src_members = self._members(src_die)
             dst_members = self._members(dst_die)
+            # The 64-bit host groups hot transform fields and adds local
+            # bookkeeping. The guest fields still map one-to-one by name.
+            if name == "HSD_JObj" and len(src_members) != len(dst_members):
+                dst_by_name = {self.dst_dwarf.name(m): m for m in dst_members}
+                dst_members = [dst_by_name[self.src_dwarf.name(m)] for m in src_members]
             if len(src_members) != len(dst_members):
                 raise ValueError(
                     f"member count differs for {name}: "

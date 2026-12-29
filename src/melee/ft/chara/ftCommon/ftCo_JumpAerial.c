@@ -42,8 +42,8 @@ void ft_800CB6EC(Fighter* fp, s32 arg1)
             HSD_JObj* joint = fp->parts->joint;
             HSD_ASSERT(1041, joint);
             // GALE01 0x800CB76C fuses the yaw step into the old rotation.
-            joint->rotate.y = __fnmsubs(deg_to_rad, 180.0F / arg1,
-                                        joint->rotate.y);
+            msl_rotation_owner(joint)->rotate.y = __fnmsubs(
+                deg_to_rad, 180.0F / arg1, msl_rotation_owner(joint)->rotate.y);
             if (!(joint->flags & JOBJ_MTX_INDEP_SRT)) {
                 HSD_JObjSetMtxDirty(joint);
             }

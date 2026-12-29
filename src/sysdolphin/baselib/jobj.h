@@ -109,6 +109,44 @@ struct HSD_JObj;
 #define HSD_JOBJ_INFO(i) ((HSD_JObjInfo*) (i))
 #define HSD_JOBJ_METHOD(o) HSD_JOBJ_INFO((o)->object.parent.class_info)
 
+#ifdef MSL_NATIVE_POSE
+struct HSD_JObj {
+    HSD_Obj object;
+    u32 flags;
+    // Zero means inline rotation. Otherwise this is a one-based immutable
+    // XYZ sample or a deferred body command. Resolve before component access.
+    uint32_t msl_local;
+    Quaternion rotate;
+    Vec3 scale;
+    Vec3 translate;
+    Mtx mtx;
+    HSD_JObj* parent;
+    HSD_AObj* aobj;
+    Vec3* scl;
+    HSD_RObj* robj;
+    HSD_JObj* child;
+    HSD_JObj* next;
+    union {
+        HSD_SList* ptcl;
+        struct HSD_DObj* dobj;
+        HSD_Spline* spline;
+    } u;
+    MtxPtr envelopemtx;
+    u32 id;
+    uint64_t msl_padding; // Three cache lines per joint.
+};
+#define MSL_POSE_DEFERRED (1U << 31)
+void msl_pose_demand(HSD_JObj*);
+void msl_pose_resolve(HSD_JObj*);
+static inline HSD_JObj* msl_rotation_owner(HSD_JObj* joint)
+{
+    if (__builtin_expect(joint->msl_local != 0, 0)) {
+        msl_pose_resolve(joint);
+    }
+    return joint;
+}
+bool msl_pose_matrix(HSD_JObj*);
+#else
 struct HSD_JObj {
     /*  +0 */ HSD_Obj object;
     /*  +8 */ HSD_JObj* next;
@@ -131,6 +169,11 @@ struct HSD_JObj {
     /* +84 */ u32 id;
 };
 STATIC_ASSERT(sizeof(struct HSD_JObj) == 0x88);
+static inline HSD_JObj* msl_rotation_owner(HSD_JObj* joint)
+{
+    return joint;
+}
+#endif
 
 struct HSD_Joint {
     /* +0 */ char* class_name;
@@ -310,7 +353,7 @@ static inline void HSD_JObjSetRotation(HSD_JObj* jobj, Quaternion* rotate)
 {
     HSD_ASSERT(618, jobj);
     HSD_ASSERT(619, rotate);
-    jobj->rotate = *rotate;
+    msl_rotation_owner(jobj)->rotate = *rotate;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         HSD_JObjSetMtxDirty(jobj);
     }
@@ -321,7 +364,7 @@ static inline void HSD_JObjSetRotationWithMtxDirty(HSD_JObj* jobj,
 {
     HSD_ASSERT(618, jobj);
     HSD_ASSERT(619, rotate);
-    jobj->rotate = *rotate;
+    msl_rotation_owner(jobj)->rotate = *rotate;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         (HSD_JObjSetMtxDirty)(jobj);
     }
@@ -331,7 +374,7 @@ static inline void HSD_JObjSetRotationX(HSD_JObj* jobj, f32 x)
 {
     HSD_ASSERT(639, jobj);
     HSD_ASSERT(640, !(jobj->flags & JOBJ_USE_QUATERNION));
-    jobj->rotate.x = x;
+    msl_rotation_owner(jobj)->rotate.x = x;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         HSD_JObjSetMtxDirty(jobj);
     }
@@ -341,7 +384,7 @@ static inline void HSD_JObjSetRotationXWithMtxDirty(HSD_JObj* jobj, f32 x)
 {
     HSD_ASSERT(639, jobj);
     HSD_ASSERT(640, !(jobj->flags & JOBJ_USE_QUATERNION));
-    jobj->rotate.x = x;
+    msl_rotation_owner(jobj)->rotate.x = x;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         (HSD_JObjSetMtxDirty)(jobj);
     }
@@ -351,7 +394,7 @@ static inline void HSD_JObjSetRotationY(HSD_JObj* jobj, f32 y)
 {
     HSD_ASSERT(660, jobj);
     HSD_ASSERT(661, !(jobj->flags & JOBJ_USE_QUATERNION));
-    jobj->rotate.y = y;
+    msl_rotation_owner(jobj)->rotate.y = y;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         HSD_JObjSetMtxDirty(jobj);
     }
@@ -361,7 +404,7 @@ static inline void HSD_JObjSetRotationYWithMtxDirty(HSD_JObj* jobj, f32 y)
 {
     HSD_ASSERT(660, jobj);
     HSD_ASSERT(661, !(jobj->flags & JOBJ_USE_QUATERNION));
-    jobj->rotate.y = y;
+    msl_rotation_owner(jobj)->rotate.y = y;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         (HSD_JObjSetMtxDirty)(jobj);
     }
@@ -371,7 +414,7 @@ static inline void HSD_JObjSetRotationZ(HSD_JObj* jobj, f32 z)
 {
     HSD_ASSERT(681, jobj);
     HSD_ASSERT(682, !(jobj->flags & JOBJ_USE_QUATERNION));
-    jobj->rotate.z = z;
+    msl_rotation_owner(jobj)->rotate.z = z;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         HSD_JObjSetMtxDirty(jobj);
     }
@@ -381,7 +424,7 @@ static inline void HSD_JObjSetRotationZWithMtxDirty(HSD_JObj* jobj, f32 z)
 {
     HSD_ASSERT(681, jobj);
     HSD_ASSERT(682, !(jobj->flags & JOBJ_USE_QUATERNION));
-    jobj->rotate.z = z;
+    msl_rotation_owner(jobj)->rotate.z = z;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         (HSD_JObjSetMtxDirty)(jobj);
     }
@@ -390,25 +433,25 @@ static inline void HSD_JObjSetRotationZWithMtxDirty(HSD_JObj* jobj, f32 z)
 static inline void HSD_JObjGetRotation(HSD_JObj* jobj, Quaternion* quat)
 {
     HSD_ASSERT(699, jobj);
-    *quat = jobj->rotate;
+    *quat = msl_rotation_owner(jobj)->rotate;
 }
 
 static inline f32 HSD_JObjGetRotationX(HSD_JObj* jobj)
 {
     HSD_ASSERT(715, jobj);
-    return jobj->rotate.x;
+    return msl_rotation_owner(jobj)->rotate.x;
 }
 
 static inline f32 HSD_JObjGetRotationY(HSD_JObj* jobj)
 {
     HSD_ASSERT(730, jobj);
-    return jobj->rotate.y;
+    return msl_rotation_owner(jobj)->rotate.y;
 }
 
 static inline f32 HSD_JObjGetRotationZ(HSD_JObj* jobj)
 {
     HSD_ASSERT(745, jobj);
-    return jobj->rotate.z;
+    return msl_rotation_owner(jobj)->rotate.z;
 }
 
 static inline void HSD_JObjSetScale(HSD_JObj* jobj, Vec3* scale)
@@ -632,7 +675,7 @@ static inline float HSD_JObjGetTranslationZ(HSD_JObj* jobj)
 static inline void HSD_JObjAddRotationX(HSD_JObj* jobj, float x)
 {
     HSD_ASSERT(1029, jobj);
-    jobj->rotate.x += x;
+    msl_rotation_owner(jobj)->rotate.x += x;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         HSD_JObjSetMtxDirty(jobj);
     }
@@ -641,7 +684,7 @@ static inline void HSD_JObjAddRotationX(HSD_JObj* jobj, float x)
 static inline void HSD_JObjAddRotationXWithMtxDirty(HSD_JObj* jobj, float x)
 {
     HSD_ASSERT(1029, jobj);
-    jobj->rotate.x += x;
+    msl_rotation_owner(jobj)->rotate.x += x;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         (HSD_JObjSetMtxDirty)(jobj);
     }
@@ -650,7 +693,7 @@ static inline void HSD_JObjAddRotationXWithMtxDirty(HSD_JObj* jobj, float x)
 static inline void HSD_JObjAddRotationY(HSD_JObj* jobj, float y)
 {
     HSD_ASSERT(1041, jobj);
-    jobj->rotate.y += y;
+    msl_rotation_owner(jobj)->rotate.y += y;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         HSD_JObjSetMtxDirty(jobj);
     }
@@ -659,7 +702,7 @@ static inline void HSD_JObjAddRotationY(HSD_JObj* jobj, float y)
 static inline void HSD_JObjAddRotationZ(HSD_JObj* jobj, float z)
 {
     HSD_ASSERT(1053, jobj);
-    jobj->rotate.z += z;
+    msl_rotation_owner(jobj)->rotate.z += z;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         HSD_JObjSetMtxDirty(jobj);
     }

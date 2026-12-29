@@ -243,7 +243,8 @@ NATIVE_REPLAY_BENCH_OBJ := $(NATIVE_OBJ_DIR)/tests/melee_core/replay_bench.o
 NATIVE_RUNTIME_CENSUS_OBJ := $(NATIVE_OBJ_DIR)/tests/melee_core/runtime_census.o
 NATIVE_LARGE_BATCH_SMOKE_OBJ := $(NATIVE_OBJ_DIR)/tests/melee_core/large_batch.o
 NATIVE_FLAGS_STAMP := $(NATIVE_BUILD)/compile-flags.stamp
-NATIVE_COMPILE_OBJS := $(NATIVE_CORE_OBJS) $(NATIVE_MAIN_OBJ) $(NATIVE_SMOKE_OBJS) \
+NATIVE_COMPILE_OBJS := $(NATIVE_OBJ_DIR)/tests/melee_core/pose_curves.o \
+	$(NATIVE_CORE_OBJS) $(NATIVE_MAIN_OBJ) $(NATIVE_SMOKE_OBJS) \
 	$(NATIVE_REPLAY_BENCH_OBJ) $(NATIVE_RUNTIME_CENSUS_OBJ) \
 	$(NATIVE_LARGE_BATCH_SMOKE_OBJ)
 DEPS := $(PPC_OBJS:.o=.d) $(PPC_SMOKE_OBJS:.o=.d) \
@@ -475,6 +476,16 @@ native-release-benchmark: native-release
 	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" "$(NATIVE_RELEASE_REPLAY_BENCH)" \
 		NATIVE_BUILD="$(NATIVE_RELEASE_BUILD)" \
 		NATIVE_CFLAGS="$(NATIVE_RELEASE_CFLAGS)" NATIVE_RELEASE_PROFILE=1
+
+# Compile the pose evaluator in the test translation unit for access to
+# its private decoder. Link the remaining objects exactly once.
+.PHONY: pose-curve-check
+pose-curve-check: data-check $(NATIVE_BUILD)/pose-curve-check
+	@"$(NATIVE_BUILD)/pose-curve-check" "$(DATA)"
+
+$(NATIVE_BUILD)/pose-curve-check: $(NATIVE_OBJ_DIR)/tests/melee_core/pose_curves.o \
+		$(filter-out $(NATIVE_OBJ_DIR)/src/runtime/fighter_pose.o,$(NATIVE_CORE_OBJS))
+	@"$(HOST_CC)" $(NATIVE_EXE_LINK_FLAGS) $(NATIVE_LINK_FLAGS) $^ $(LDLIBS) -o "$@"
 
 runtime-census: data-check $(NATIVE_RUNTIME_CENSUS)
 	@"$(NATIVE_RUNTIME_CENSUS)" "$(DATA)"

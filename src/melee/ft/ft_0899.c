@@ -122,17 +122,17 @@ void ft_80089B08(Fighter_GObj* gobj)
                     lbVector_Add(&ik.pos3, &ik.pos1);
                     ik.pos4 = ik.pos3;
                 }
-                rot_save0 = ik.jobj0->rotate;
-                rot_save1 = ik.jobj1->rotate;
-                rot_save2 = ik.jobj2->rotate;
+                rot_save0 = msl_rotation_owner(ik.jobj0)->rotate;
+                rot_save1 = msl_rotation_owner(ik.jobj1)->rotate;
+                rot_save2 = msl_rotation_owner(ik.jobj2)->rotate;
                 if (fn_8008998C(fp, &ik, &spA4) != 0) {
                     lbBgFlash_80021410(&ik);
                 }
                 lbBgFlash_80020E38(ik.jobj2, &spA4, 0.34906584f, 0.34906584f,
                                    -1.0f);
-                ik.jobj0->rotate = rot_save0;
-                ik.jobj1->rotate = rot_save1;
-                ik.jobj2->rotate = rot_save2;
+                msl_rotation_owner(ik.jobj0)->rotate = rot_save0;
+                msl_rotation_owner(ik.jobj1)->rotate = rot_save1;
+                msl_rotation_owner(ik.jobj2)->rotate = rot_save2;
             }
             if (fp->x221C_u16_y & 1) {
                 ik.jobj0 =
@@ -157,17 +157,17 @@ void ft_80089B08(Fighter_GObj* gobj)
                     lbVector_Add(&ik.pos3, &ik.pos1);
                     ik.pos4 = ik.pos3;
                 }
-                rot_save3 = ik.jobj0->rotate;
-                rot_save4 = ik.jobj1->rotate;
-                rot_save5 = ik.jobj2->rotate;
+                rot_save3 = msl_rotation_owner(ik.jobj0)->rotate;
+                rot_save4 = msl_rotation_owner(ik.jobj1)->rotate;
+                rot_save5 = msl_rotation_owner(ik.jobj2)->rotate;
                 if (fn_8008998C(fp, &ik, &spA4) != 0) {
                     lbBgFlash_80021410(&ik);
                 }
                 lbBgFlash_80020E38(ik.jobj2, &spA4, 0.34906584f, 0.34906584f,
                                    1.0f);
-                ik.jobj0->rotate = rot_save3;
-                ik.jobj1->rotate = rot_save4;
-                ik.jobj2->rotate = rot_save5;
+                msl_rotation_owner(ik.jobj0)->rotate = rot_save3;
+                msl_rotation_owner(ik.jobj1)->rotate = rot_save4;
+                msl_rotation_owner(ik.jobj2)->rotate = rot_save5;
             }
         }
         if (fp->x221C_u16_y & 4) {

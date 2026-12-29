@@ -61,7 +61,7 @@ static inline void ftPr_JObjSetRotationY(HSD_JObj* jobj, f32 y, f32* base)
     ((!(jobj->flags & JOBJ_USE_QUATERNION))
          ? ((void) 0)
          : __assert("jobj.h", 661, (char*) &base[8]));
-    jobj->rotate.y = y;
+    msl_rotation_owner(jobj)->rotate.y = y;
     if (!(jobj->flags & JOBJ_MTX_INDEP_SRT)) {
         HSD_JObjSetMtxDirty(jobj);
     }

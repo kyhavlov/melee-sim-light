@@ -21,6 +21,7 @@
 #include <dolphin/os.h>
 #include <MSL/math_ppc.h>
 #ifdef MSL_CORE_NATIVE
+#include "runtime/context.h"
 #include "runtime/fighter_pose.h"
 #endif
 
@@ -72,6 +73,11 @@ void JObjResetRST(HSD_JObj* jobj, HSD_Joint* joint)
     if (jobj == NULL || joint == NULL) {
         return;
     }
+#ifdef MSL_NATIVE_POSE
+    if (jobj->msl_local & MSL_POSE_DEFERRED)
+        msl_pose_demand(jobj);
+    jobj->msl_local = 0;
+#endif
     jobj->rotate.x = joint->rotation.x;
     jobj->rotate.y = joint->rotation.y;
     jobj->rotate.z = joint->rotation.z;
@@ -154,6 +160,11 @@ void HSD_JObjMakeMatrix(HSD_JObj* jobj)
     Vec3* scl;
 
     HSD_JObjSetupMatrix(jobj->parent);
+#ifdef MSL_NATIVE_POSE
+    if (jobj->msl_local != 0 && msl_pose_matrix(jobj)) {
+        return;
+    }
+#endif
     if (jobj->flags & 8) {
         if (jobj->parent != NULL && jobj->parent->scl != NULL) {
             if (jobj->scl == NULL) {
@@ -555,6 +566,9 @@ void HSD_JObjUpdateAnimValue(HSD_JObj* jobj, enum_t type,
                 HSD_MtxGetTranslate(mtx, &jobj->translate);
             }
             if (type == 0x36 || type == 0x37) {
+#ifdef MSL_NATIVE_POSE
+                jobj->msl_local = 0;
+#endif
                 HSD_MtxGetRotation(mtx, (Vec3*) &jobj->rotate);
             }
             if (type == 0x36U || type == 0x39U) {
@@ -574,6 +588,66 @@ void JObjUpdateFunc(void* obj, enum_t type, HSD_ObjData* val)
     HSD_JObjUpdateAnimValue(jobj, type, val, path);
 }
 
+#ifdef MSL_NATIVE_POSE
+// Stay in an ordinary SRT run only until its next key or clock boundary.
+// The general interpreter owns events, first samples, rewinds and constraints.
+static inline void msl_hosted_step(HSD_AObj* a, HSD_JObj* j)
+{
+    if (a->flags & AOBJ_NO_ANIM)
+        return;
+    float rate = a->framerate;
+    float next = a->curr_frame + rate;
+    if ((a->flags & (AOBJ_FIRST_PLAY | AOBJ_NO_UPDATE)) ||
+        !(next < a->end_frame)) {
+        HSD_AObjInterpretAnim(a, j, JObjUpdateFunc);
+        return;
+    }
+    a->curr_frame = next;
+    a->flags &= ~AOBJ_REWINDED;
+    for (HSD_FObj* f = a->fobj; f; f = f->next) {
+        unsigned t = f->obj_type;
+        float time = f->time + rate;
+        if (HSD_FObjGetState(f) != 5 || !(time >= 0.f && time < f->fterm) ||
+            t < HSD_A_J_ROTX || t == HSD_A_J_PATH || t > HSD_A_J_SCAZ ||
+            (j->flags &
+             (JOBJ_JOINT1 | JOBJ_USE_QUATERNION | JOBJ_MTX_INDEP_SRT)) ||
+            j->msl_local) {
+            HSD_FObjInterpretAnim(f, j, JObjUpdateFunc, rate);
+            continue;
+        }
+        float value;
+        switch (f->op_intrp) {
+        case HSD_A_OP_CON:
+            value = f->p0;
+            break;
+        case HSD_A_OP_LIN:
+            if (f->flags & 0x20) {
+                HSD_FObjInterpretAnim(f, j, JObjUpdateFunc, rate);
+                continue;
+            }
+            value = __fmadds(f->d0, time, f->p0);
+            break;
+        case HSD_A_OP_SPL0:
+        case HSD_A_OP_SPL:
+        case HSD_A_OP_SLP:
+            value =
+                splGetHelmite(1.0 / f->fterm, time, f->p0, f->p1, f->d0, f->d1);
+            break;
+        default:
+            HSD_FObjInterpretAnim(f, j, JObjUpdateFunc, rate);
+            continue;
+        }
+        f->time = time;
+        unsigned ix = t <= HSD_A_J_ROTZ ? t - 1 : t <= HSD_A_J_TRAZ ? t + 2 : t - 4;
+        if (t >= HSD_A_J_SCAX && fabsf_bitwise(value) < 1e-3f)
+            value = 1e-3f;
+        memcpy((char*)j + offsetof(HSD_JObj, rotate) + 4 * ix, &value, 4);
+        HSD_JObjSetMtxDirty(j);
+    }
+    ++msl_core_aobj_context()->active_count;
+}
+
+#endif
 void HSD_JObjAnim(HSD_JObj* jobj)
 {
     if (jobj != NULL) {
@@ -595,7 +669,11 @@ void HSD_JObjAnim(HSD_JObj* jobj)
         // entering the generic null-owner dispatchers for those joints.
         // refs/melee/src/sysdolphin/baselib/{jobj.c,aobj.c,robj.c}
         if (jobj->aobj != NULL) {
+#ifdef MSL_NATIVE_POSE
+            msl_hosted_step(jobj->aobj, jobj);
+#else
             HSD_AObjInterpretAnim(jobj->aobj, jobj, JObjUpdateFunc);
+#endif
         }
         if (jobj->robj != NULL) {
             HSD_RObjAnimAll(jobj->robj);
@@ -733,6 +811,11 @@ static s32 JObjLoadCore(HSD_JObj* jobj, HSD_Joint* joint, HSD_JObj* parent,
         jobj->u.dobj = HSD_DObjLoadDesc(skip_dobj ? NULL : joint->u.dobjdesc);
     }
     jobj->robj = HSD_RObjLoadDesc(joint->robjdesc);
+#ifdef MSL_NATIVE_POSE
+    if (jobj->msl_local & MSL_POSE_DEFERRED)
+        msl_pose_demand(jobj);
+    jobj->msl_local = 0;
+#endif
     jobj->rotate.x = joint->rotation.x;
     jobj->rotate.y = joint->rotation.y;
     jobj->rotate.z = joint->rotation.z;
@@ -831,6 +914,11 @@ static void msl_core_JObjLoadFilteredShallow(HSD_JObj* jobj,
         jobj->u.dobj = NULL;
     }
     jobj->robj = HSD_RObjLoadDesc(joint->robjdesc);
+#ifdef MSL_NATIVE_POSE
+    if (jobj->msl_local & MSL_POSE_DEFERRED)
+        msl_pose_demand(jobj);
+    jobj->msl_local = 0;
+#endif
     jobj->rotate.x = joint->rotation.x;
     jobj->rotate.y = joint->rotation.y;
     jobj->rotate.z = joint->rotation.z;
@@ -1225,6 +1313,9 @@ void HSD_JObjPrependRObj(HSD_JObj* jobj, HSD_RObj* robj)
     if (jobj == NULL || robj == NULL) {
         return;
     }
+#ifdef MSL_NATIVE_POSE
+    msl_pose_invalidate_body(jobj);
+#endif
     jobj->robj = robj_set_next(robj, jobj->robj);
 }
 
@@ -1259,6 +1350,11 @@ u32 HSD_JObjGetFlags(HSD_JObj* jobj)
 void HSD_JObjSetFlags(HSD_JObj* jobj, u32 flags)
 {
     if (jobj != NULL) {
+#ifdef MSL_NATIVE_POSE
+        if ((flags & JOBJ_USE_QUATERNION) &&
+            (jobj->msl_local & MSL_POSE_DEFERRED))
+            msl_pose_demand(jobj);
+#endif
         if ((jobj->flags ^ flags) & JOBJ_CLASSICAL_SCALE) {
             // manually inlined HSD_JObjSetMtxDirty
             if (jobj != NULL && !HSD_JObjMtxIsDirty(jobj)) {
@@ -1653,6 +1749,10 @@ void resolveIKJoint2(HSD_JObj* jobj)
 
 void HSD_JObjSetupMatrixSub(HSD_JObj* jobj)
 {
+#ifdef MSL_NATIVE_POSE
+    if (jobj->msl_local & MSL_POSE_DEFERRED)
+        msl_pose_demand(jobj);
+#endif
     Vec3 sp28;
     Vec3 sp1C;
     Vec3 sp10;
@@ -1742,6 +1842,9 @@ int JObjInit(HSD_Class* o)
     int status = HSD_OBJECT_PARENT_INFO(&hsdJObj)->init(o);
     if (status >= 0) {
         HSD_JObj* jobj = (HSD_JObj*) o;
+#ifdef MSL_NATIVE_POSE
+        jobj->msl_local = 0;
+#endif
         status = 0;
         jobj->flags = JOBJ_MTX_DIRTY;
         jobj->scale.x = 1.0F;

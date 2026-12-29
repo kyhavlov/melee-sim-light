@@ -50,6 +50,9 @@ typedef struct MslFighterPoseTrack {
     float p1;
     float d0;
     float d1;
+#ifdef MSL_NATIVE_POSE
+    uint32_t msl_curve;
+#endif
 } MslFighterPoseTrack;
 
 typedef struct MslFighterPoseJoint {
@@ -80,6 +83,9 @@ typedef struct MslFighterPoseJoint {
     // exact integer frame so the wait-subtraction arithmetic reproduces the
     // source engine's incremental accumulation bit-exactly.
     uint16_t last_table_frame : 11;
+#ifdef MSL_NATIVE_POSE
+    int16_t msl_span;
+#endif
 } MslFighterPoseJoint;
 
 #define MSL_FIGHTER_POSE_TABLE_FRAME_NONE 0x7FFu
@@ -97,6 +103,9 @@ _Static_assert(sizeof(MslFighterPoseJoint) ==
 #endif
 
 typedef struct MslFighterPose {
+#ifdef MSL_NATIVE_POSE
+    struct MslPoseCommand* msl_stream;
+#endif
     MslFighterPoseJoint* joints;
     MslFighterPoseTrack* tracks;
     struct {
@@ -136,7 +145,20 @@ typedef struct MslFighterPoseProgramNode {
 _Static_assert(sizeof(MslFighterPoseProgramNode) == 16,
                "fighter pose program node must remain compact");
 
+#ifdef MSL_NATIVE_POSE
+typedef struct MslCurve {
+    float p0, p1, d0, d1;
+    uint16_t length;
+    uint8_t op, last;
+} MslCurve;
+#endif
+
 typedef struct MslFighterPosePrograms {
+#ifdef MSL_NATIVE_POSE
+    MslCurve* curves;
+    uint32_t* curve_offsets;
+    size_t curve_count;
+#endif
     MslFighterPoseProgram* programs;
     MslFighterPoseProgramNode* nodes;
     // Final compiled storage has 16 initialized tail floats for wide reads.
@@ -153,6 +175,19 @@ typedef struct MslFighterPosePrograms {
 int msl_fighter_pose_init(MslFighterPose* pose, uint8_t player_count);
 int msl_fighter_pose_programs_init(MslFighterPosePrograms* programs);
 void msl_fighter_pose_programs_deinit(MslFighterPosePrograms* programs);
+#ifdef MSL_NATIVE_POSE
+void msl_pose_begin(Fighter*, float start, float rate, bool loop);
+void msl_pose_attach(HSD_JObj*, FigaTree*, uint16_t id, uint16_t offset);
+void msl_pose_invalidate_body(HSD_JObj*);
+void msl_pose_compile_body(HSD_JObj*);
+bool msl_pose_tick_body(HSD_JObj*, bool blend);
+#else
+static inline void msl_pose_invalidate_body(HSD_JObj* joint) {}
+static inline bool msl_pose_tick_body(HSD_JObj* root, bool blend)
+{
+    return false;
+}
+#endif
 #ifdef MSL_CORE_NATIVE
 uint16_t msl_fighter_pose_program_token(const FigaTree* tree);
 FigaTree* msl_fighter_pose_program_tree(uint16_t token);

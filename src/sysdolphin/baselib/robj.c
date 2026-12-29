@@ -470,38 +470,38 @@ static void resolveLimits(HSD_RObj* robj, void* obj,
                 default:
                     continue;
                 case 1:
-                    if (jobj->rotate.x < rp->u.limit) {
-                        jobj->rotate.x = rp->u.limit;
+                    if (msl_rotation_owner(jobj)->rotate.x < rp->u.limit) {
+                        msl_rotation_owner(jobj)->rotate.x = rp->u.limit;
                     }
                     break;
 
                 case 2:
-                    if (jobj->rotate.x > rp->u.limit) {
-                        (jobj->rotate).x = rp->u.limit;
+                    if (msl_rotation_owner(jobj)->rotate.x > rp->u.limit) {
+                        (msl_rotation_owner(jobj)->rotate).x = rp->u.limit;
                     }
                     break;
 
                 case 3:
-                    if (jobj->rotate.y < rp->u.limit) {
-                        jobj->rotate.y = rp->u.limit;
+                    if (msl_rotation_owner(jobj)->rotate.y < rp->u.limit) {
+                        msl_rotation_owner(jobj)->rotate.y = rp->u.limit;
                     }
                     break;
 
                 case 4:
-                    if (jobj->rotate.y > rp->u.limit) {
-                        jobj->rotate.y = rp->u.limit;
+                    if (msl_rotation_owner(jobj)->rotate.y > rp->u.limit) {
+                        msl_rotation_owner(jobj)->rotate.y = rp->u.limit;
                     }
                     break;
 
                 case 5:
-                    if (jobj->rotate.z < rp->u.limit) {
-                        jobj->rotate.z = rp->u.limit;
+                    if (msl_rotation_owner(jobj)->rotate.z < rp->u.limit) {
+                        msl_rotation_owner(jobj)->rotate.z = rp->u.limit;
                     }
                     break;
 
                 case 6:
-                    if (jobj->rotate.z > rp->u.limit) {
-                        jobj->rotate.z = rp->u.limit;
+                    if (msl_rotation_owner(jobj)->rotate.z > rp->u.limit) {
+                        msl_rotation_owner(jobj)->rotate.z = rp->u.limit;
                     }
                     break;
 
@@ -741,13 +741,13 @@ static void expEvaluate(HSD_Exp* exp, u32 type, void* obj,
         for (cur_bit = 1; cur_bit && cur_bit <= rvalue->flags; cur_bit <<= 1) {
             switch (rvalue->flags & cur_bit) {
             case 0x1:
-                *cur_arg++ = temp_f31 * jobj->rotate.x;
+                *cur_arg++ = temp_f31 * msl_rotation_owner(jobj)->rotate.x;
                 break;
             case 0x2:
-                *cur_arg++ = temp_f31 * jobj->rotate.y;
+                *cur_arg++ = temp_f31 * msl_rotation_owner(jobj)->rotate.y;
                 break;
             case 0x4:
-                *cur_arg++ = temp_f31 * jobj->rotate.z;
+                *cur_arg++ = temp_f31 * msl_rotation_owner(jobj)->rotate.z;
                 break;
             case 0x8:
                 break;
