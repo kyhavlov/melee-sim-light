@@ -4,6 +4,69 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int check_step_window(const char* root, MslBatch* reference, MslMatchConfig configs[2]) {
+  enum { ENVS = 2, FRAMES = 18, ROWS = ENVS * FRAMES };
+  MslBatch* window = NULL;
+  MslObservation expected[ENVS], actual[ROWS];
+  MslTerminal terminals[ENVS], results[ROWS];
+  MslInput inputs[ROWS] = {0};
+  uint8_t reset[ENVS] = {0, 1};
+  void* snapshot = NULL;
+  size_t size = 0, written = 0;
+  int ok = 0;
+
+  configs[0].max_frame = 22;
+  if (msl_batch_create(root, ENVS, &window) != MSL_OK ||
+      msl_batch_step_window(window, FRAMES, inputs, actual, results) != MSL_INVALID_STATE ||
+      msl_batch_reset(window, configs, NULL, actual) != MSL_OK ||
+      msl_batch_reset(reference, configs, NULL, expected) != MSL_OK ||
+      msl_batch_step_window(window, 0, inputs, actual, results) != MSL_INVALID_ARGUMENT ||
+      msl_batch_step_window(window, 1, NULL, actual, results) != MSL_INVALID_ARGUMENT ||
+      msl_batch_step_window(window, 1, inputs, NULL, results) != MSL_INVALID_ARGUMENT ||
+      msl_batch_step_window(window, 1, inputs, actual, NULL) != MSL_INVALID_ARGUMENT) {
+    goto done;
+  }
+
+  for (int block = 0; block < 12; ++block) {
+    if (block == 7) {
+      // Enter a window after restoring one lane and resetting the other.
+      if (msl_batch_save_size(reference, 0, &size) != MSL_OK ||
+          (snapshot = malloc(size)) == NULL ||
+          msl_batch_save(reference, 0, snapshot, size, &written) != MSL_OK || written != size ||
+          msl_batch_restore(window, 0, snapshot, size) != MSL_OK ||
+          msl_batch_reset(window, configs, reset, actual) != MSL_OK ||
+          msl_batch_reset(reference, configs, reset, expected) != MSL_OK) {
+        goto done;
+      }
+    }
+    for (int row = 0; row < ROWS; ++row) {
+      MslInputPlayer* pad = &inputs[row].players[(row + block) % 2];
+      pad->main_x = (row + block) % 3 ? 80 : -70;
+      pad->main_y = (row * 7 + block) % 140 - 70;
+      pad->buttons = (row + block) % 5 ? 0 : 0x100;
+      pad->l = row * 5;
+    }
+    if (msl_batch_step_window(window, FRAMES, inputs, actual, results) != MSL_OK) {
+      goto done;
+    }
+    for (int row = 0; row < ROWS; row += ENVS) {
+      if (msl_batch_step(reference, &inputs[row], expected, terminals) != MSL_OK ||
+          memcmp(&actual[row], expected, sizeof(expected)) != 0 ||
+          memcmp(&results[row], terminals, sizeof(terminals)) != 0) {
+        fprintf(stderr, "window mismatch at block %d frame %d\n", block, row / ENVS);
+        goto done;
+      }
+    }
+  }
+  ok = actual[ROWS - 2].frame_id == 22 && results[ROWS - 2].max_frame_reached &&
+       !results[ROWS - 1].done;
+
+done:
+  free(snapshot);
+  msl_batch_destroy(window);
+  return ok;
+}
+
 int main(int argc, char** argv) {
   enum { BATCH_SIZE = 2 };
   MslBatch* batch = NULL;
@@ -135,6 +198,10 @@ int main(int argc, char** argv) {
     }
   }
 
+  phase = "step window";
+  if (!check_step_window(argv[1], batch, configs)) {
+    goto done;
+  }
   result = 0;
 
 done:

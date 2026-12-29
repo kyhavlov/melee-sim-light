@@ -327,11 +327,63 @@ MslCoreResult msl_core_batch_set_max_frame(
     return MSL_CORE_OK;
 }
 
+static inline int msl_step_running_match(MslCoreMatch* match,
+                                         const MslCoreInput* input)
+{
+    static const MslCoreStageEvents no_stage_events = { 0 };
+    // Freeze completed games at the batch boundary. The replay runner
+    // can still step the scalar match through recorded tails.
+    if (match->rules.ended || (match->rules.max_frame >= 0 &&
+                               match->frame_id >= match->rules.max_frame))
+    {
+        return 0;
+    }
+    return msl_core_match_step(match, input, match->random_seed, &no_stage_events);
+}
+
+MslCoreResult msl_core_batch_step_window(
+    MslCoreBatch* batch, uint32_t frame_count, const MslInput* inputs,
+    const uint8_t* viewpoints, MslCoreObservation* observations,
+    MslCoreTerminal* terminals)
+{
+    if (!batch || !frame_count || !inputs || !viewpoints || !observations ||
+        !terminals || frame_count > SIZE_MAX / sizeof(*observations) / batch->match_count)
+    {
+        return MSL_CORE_INVALID_ARGUMENT;
+    }
+    for (uint32_t i = 0; i < batch->match_count; ++i) {
+        if (!batch->initialized[i]) {
+            return MSL_CORE_INVALID_STATE;
+        }
+        if (viewpoints[i] >= batch->matches[i].config.num_players) {
+            return MSL_CORE_INVALID_ARGUMENT;
+        }
+    }
+    // Inputs are known in advance. Finish each independent match's
+    // window while its state is resident, publishing every intermediate
+    // frame before any subsequent callback can change it.
+    for (uint32_t i = 0; i < batch->match_count; ++i) {
+        MslCoreMatch* match = &batch->matches[i];
+        for (uint32_t t = 0; t < frame_count; ++t) {
+            size_t row = (size_t) t * batch->match_count + i;
+            MslCoreInput input;
+            msl_core_translate_input(&input, &inputs[row]);
+            if (msl_step_running_match(match, &input) != 0 ||
+                msl_core_match_write_observation(match, viewpoints[i],
+                                                 &observations[row]) != 0)
+            {
+                return MSL_CORE_INVALID_STATE;
+            }
+            msl_core_match_write_terminal(match, -1, &terminals[row]);
+        }
+    }
+    return MSL_CORE_OK;
+}
+
 MslCoreResult msl_core_batch_step_matches(
     MslCoreBatch* batch, const MslCoreInput* inputs, size_t input_stride,
     const uint8_t* match_mask, size_t mask_stride)
 {
-    static const MslCoreStageEvents no_stage_events = { 0 };
     uint32_t i;
 #ifdef MSL_SUBSYSTEM_PROFILE
     uint64_t started = msl_profile_cycles();
@@ -354,16 +406,8 @@ MslCoreResult msl_core_batch_step_matches(
     // refs/melee/src/sysdolphin/baselib/gobj.c::HSD_GObj_80390CFC
     for (i = 0; i < batch->match_count; ++i) {
         if (selected(match_mask, mask_stride, i)) {
-            MslCoreMatch* match = &batch->matches[i];
-            // Freeze completed games at the batch boundary. The replay
-            // runner can still step the scalar match through recorded tails.
-            if (match->rules.ended || (match->rules.max_frame >= 0 &&
-                                      match->frame_id >= match->rules.max_frame)) {
-                continue;
-            }
-            uint32_t frame_seed = match->random_seed;
-            if (msl_core_match_step(match, row_const(inputs, input_stride, i),
-                                    frame_seed, &no_stage_events) != 0)
+            if (msl_step_running_match(&batch->matches[i],
+                                       row_const(inputs, input_stride, i)) != 0)
             {
                 return MSL_CORE_INVALID_STATE;
             }

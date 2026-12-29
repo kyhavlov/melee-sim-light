@@ -33,6 +33,25 @@ MslCoreResult msl_core_batch_reset_matches(
     size_t config_stride, const uint8_t* match_mask, size_t mask_stride);
 MslCoreResult msl_core_batch_set_max_frame(
     MslCoreBatch* batch, uint32_t index, int32_t max_frame);
+static inline void msl_core_translate_input(MslCoreInput* dst, const MslInput* src)
+{
+    // Public pads have no replay overrides for post-clamp axes.
+    *dst = (MslCoreInput) { 0 };
+    for (uint32_t i = 0; i < MSL_MAX_PLAYERS; ++i) {
+        dst->p[i].buttons = src->players[i].buttons;
+        dst->p[i].main_x = src->players[i].main_x;
+        dst->p[i].main_y = src->players[i].main_y;
+        dst->p[i].c_x = src->players[i].c_x;
+        dst->p[i].c_y = src->players[i].c_y;
+        dst->p[i].l = src->players[i].l;
+        dst->p[i].r = src->players[i].r;
+    }
+}
+
+MslCoreResult msl_core_batch_step_window(
+    MslCoreBatch* batch, uint32_t frame_count, const MslInput* inputs,
+    const uint8_t* viewpoints, MslCoreObservation* observations,
+    MslCoreTerminal* terminals);
 MslCoreResult msl_core_batch_step_matches(
     MslCoreBatch* batch, const MslCoreInput* inputs, size_t input_stride,
     const uint8_t* match_mask, size_t mask_stride);

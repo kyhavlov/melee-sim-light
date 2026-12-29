@@ -160,21 +160,8 @@ static int translate_config(const MslMatchConfig* source, MslCoreMatchConfig* ta
 }
 
 static void translate_inputs(MslBatch* batch, const MslInput inputs[]) {
-  uint32_t env;
-  for (env = 0; env < batch->size; ++env) {
-    uint32_t player;
-    memset(&batch->inputs[env], 0, sizeof(batch->inputs[env]));
-    for (player = 0; player < MSL_MAX_PLAYERS; ++player) {
-      const MslInputPlayer* src = &inputs[env].players[player];
-      MslCoreInputPlayer* dst = &batch->inputs[env].p[player];
-      dst->buttons = src->buttons;
-      dst->main_x = src->main_x;
-      dst->main_y = src->main_y;
-      dst->c_x = src->c_x;
-      dst->c_y = src->c_y;
-      dst->l = src->l;
-      dst->r = src->r;
-    }
+  for (uint32_t env = 0; env < batch->size; ++env) {
+    msl_core_translate_input(&batch->inputs[env], &inputs[env]);
   }
 }
 
@@ -497,6 +484,16 @@ MslResult msl_batch_observe(const MslBatch* batch, MslObservation observations[]
   }
   return public_result(msl_core_batch_write_terminal(batch->runtime, terminals,
                                                      sizeof(terminals[0]), -1, NULL, 0));
+}
+
+MslResult msl_batch_step_window(MslBatch* batch, uint32_t frame_count, const MslInput inputs[],
+                                MslObservation observations[], MslTerminal terminals[]) {
+  if (batch == NULL) {
+    return MSL_INVALID_ARGUMENT;
+  }
+  return public_result(msl_core_batch_step_window(batch->runtime, frame_count, inputs,
+                                                  batch->viewpoint_players, observations,
+                                                  terminals));
 }
 
 MslResult msl_batch_step_masked(MslBatch* batch, const MslInput inputs[],

@@ -343,6 +343,7 @@ MSL_API uint32_t msl_batch_size(const MslBatch* batch);
 // Version all calls that read or write the public observation layout.
 #define msl_batch_reset msl_batch_reset_v5
 #define msl_batch_step msl_batch_step_v5
+#define msl_batch_step_window msl_batch_step_window_v5
 #define msl_batch_step_masked msl_batch_step_masked_v5
 #define msl_batch_observe msl_batch_observe_v5
 #define msl_match_winner msl_match_winner_v5
@@ -356,6 +357,14 @@ MSL_API MslResult msl_batch_reset(MslBatch* batch, const MslMatchConfig configs[
                                   const uint8_t reset_mask[], MslObservation observations[]);
 MSL_API MslResult msl_batch_step(MslBatch* batch, const MslInput inputs[],
                                  MslObservation observations[], MslTerminal terminals[]);
+// Advance every environment for frame_count consecutive frames (at least one).
+// Each buffer has frame_count * batch_size entries in time-major order.
+// Entry t * batch_size + env holds that frame's input or post-step output.
+// Use disjoint buffers. Equivalent to frame_count calls to msl_batch_step,
+// including repeated final outputs after a match ends inside the window.
+MSL_API MslResult msl_batch_step_window(MslBatch* batch, uint32_t frame_count,
+                                        const MslInput inputs[], MslObservation observations[],
+                                        MslTerminal terminals[]);
 // Finished matches retain their final frame until reset or restore.
 // A NULL step mask steps every environment; otherwise nonzero bytes select.
 // Every environment is observed regardless of the mask, so unstepped matches
