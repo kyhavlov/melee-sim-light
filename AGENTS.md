@@ -28,6 +28,13 @@ implementation queue.
   including followers, with separate capacity for stage-owned entities.
 - Refactors should replace the old representation completely. Do not introduce
   synchronized duplicate state, compatibility flags or bridges for incomplete cutovers.
+- Optimize for the fastest correct end state. Replace core representations,
+  build paths and downstream interfaces together when that wins. Do not
+  preserve obsolete designs for hypothetical consumers. Ask the user before
+  accepting a performance compromise for compatibility.
+- Ship speedups by default in ordinary installs and extension builds.
+  Demonstrate workload-dependent choices such as frame batching and their
+  measured benefit in the examples.
 - Use `msl_`, `Msl` and `MSL_` for new repository-owned symbols.
 - Preserve upstream formatting. Do not blanket-format imported gameplay.
 - Runtime artifact changes update the extractor, layout, loader and fresh extraction
