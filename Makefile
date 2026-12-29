@@ -238,6 +238,7 @@ NATIVE_SMOKE_SRCS := \
 	$(ROOT)/tests/melee_core/fnmsubs.c \
 	$(ROOT)/tests/melee_core/batch_api.c \
 	$(ROOT)/tests/melee_core/public_api.c \
+	$(ROOT)/tests/melee_core/extension.c \
 	$(ROOT)/tests/melee_core/context.c \
 	$(ROOT)/tests/melee_core/thread_shared_state.c \
 	$(ROOT)/tests/melee_core/thread_batch.c \
@@ -845,6 +846,7 @@ $(NATIVE_SHARED_WRITE_AUDIT): LDLIBS += -Wl,-z,now
 endif
 $(eval $(call link_native_smoke,$(NATIVE_BATCH_API_SMOKE),$(NATIVE_OBJ_DIR)/tests/melee_core/batch_api.o))
 $(eval $(call link_native_smoke,$(NATIVE_PUBLIC_API_SMOKE),$(NATIVE_OBJ_DIR)/tests/melee_core/public_api.o))
+$(eval $(call link_native_smoke,$(NATIVE_BUILD)/extension-smoke,$(NATIVE_OBJ_DIR)/tests/melee_core/extension.o))
 $(eval $(call link_native_smoke,$(NATIVE_GAMEPLAY_PARTS_SMOKE),$(NATIVE_OBJ_DIR)/tests/melee_core/gameplay_parts.o))
 $(eval $(call link_native_smoke,$(NATIVE_STAGE_LIFECYCLE_SMOKE),$(NATIVE_OBJ_DIR)/tests/melee_core/stage_lifecycle.o))
 $(eval $(call link_native_smoke,$(NATIVE_ARTICLE_POOL_SMOKE),$(NATIVE_OBJ_DIR)/tests/melee_core/article_pool.o))
@@ -1000,6 +1002,14 @@ validation-release-supported-domain: validator
 		--suite replays/suites/melee_core_aggregate.json --backend native \
 		--workers "$(VALIDATION_WORKERS)" --no-build
 
+.PHONY: extension-smoke
+extension-smoke: data-check
+	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" \
+		MSL_EXTENSION="$(ROOT)/tests/melee_core/extension" \
+		BUILD_ROOT="$(BUILD_ROOT)/extension-test" \
+		"$(BUILD_ROOT)/extension-test/native/extension-smoke"
+	@$(TIMEOUT) 20s "$(BUILD_ROOT)/extension-test/native/extension-smoke" "$(DATA)"
+
 test: source-check native-smoke python-library validator
 	@$(MAKE) --no-print-directory native ppc MSL_REPLAY_ARITHMETIC=1
 	@"$(PY)" -m pytest -q
@@ -1007,6 +1017,7 @@ test: source-check native-smoke python-library validator
 # Sequence gates that rebuild shared objects with different arithmetic modes.
 test-full:
 	+@$(MAKE) --no-print-directory test
+	+@$(MAKE) --no-print-directory extension-smoke
 	+@$(MAKE) --no-print-directory ppc-smoke
 	+@$(MAKE) --no-print-directory validation-supported-domain
 	+@$(MAKE) --no-print-directory validation-release-supported-domain
@@ -1021,7 +1032,7 @@ slpz-convert:
 clean:
 	@rm -rf "$(PPC_BUILD)" "$(NATIVE_BUILD)" "$(NATIVE_RELEASE_BUILD)" \
 		"$(WASM_BUILD)" "$(PYTHON_BUILD)" "$(VALIDATION_BUILD)" \
-		"$(BUILD_ROOT)/benchmark"
+		"$(BUILD_ROOT)/benchmark" "$(BUILD_ROOT)/extension-test"
 
 -include $(DEPS)
 
