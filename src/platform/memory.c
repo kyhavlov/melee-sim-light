@@ -212,7 +212,15 @@ void* msl_memory_map_match_arenas(size_t count)
     {
         void* mapping = mmap(NULL, bytes, PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        return mapping == MAP_FAILED ? NULL : mapping;
+        if (mapping == MAP_FAILED)
+            return NULL;
+#ifdef MADV_NOHUGEPAGE
+        // Each lane reserves 3 MiB but faults in only its used prefix.
+        // Large pages fill the gaps and repeatedly place hot objects in
+        // the same cache sets when stepping across the batch.
+        (void) madvise(mapping, bytes, MADV_NOHUGEPAGE);
+#endif
+        return mapping;
     }
 #endif
 #else
