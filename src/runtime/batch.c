@@ -396,6 +396,11 @@ MslCoreResult msl_core_batch_step_window(
     // window while its state is resident, publishing every intermediate
     // frame before any subsequent callback can change it.
     for (uint32_t i = 0; i < batch->match_count; ++i) {
+#ifdef MSL_WITH_EXTENSION
+        if (window && window->lanes && !window->lanes[i]) {
+            continue;
+        }
+#endif
         MslCoreMatch* match = &batch->matches[i];
         bool first = true;
         bool reset = false;

@@ -65,6 +65,9 @@ typedef struct MslWindow {
     uint8_t* fresh;
 #ifdef MSL_WITH_EXTENSION
     void* extension_output;
+    // Select whole lanes for an extension's partial refill. Unlike a
+    // held frame, an omitted lane retains its already published rows.
+    const uint8_t* lanes;
 #endif
 } MslWindow;
 
