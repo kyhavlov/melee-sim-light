@@ -45,6 +45,22 @@ runs with more than 0.5% off-CPU time in either mode, sibling load over
 5%, or other load above six cores (three if more than one shares the CCD).
 The older internal benchmark below has a different startup and reset schedule.
 
+### Comparing two builds
+
+Use `--public-compare` to run two shared libraries on identical inputs at the
+same step size. The runner alternates which library goes first each call
+and checks every observation and terminal byte outside the timer. It warms
+up for 192 frames and times 1,120 frames per match, rounding each duration
+up to a whole call. A step size of 1 exercises `msl_batch_step`.
+
+```sh
+taskset -c 7 build/melee_core/native-release/replay-bench data/raw \
+  build/melee_core/benchmark/cases.tsv --public-compare 16 256 "$base" "$candidate"
+```
+
+Use the paired gain to screen changes. Confirm gains with separate
+`--public-window` runs since loading both libraries changes cache usage.
+
 ## Build selection
 
 Linux x86-64 wheels contain FMA, x86-64-v3 and x86-64-v4 libraries. Python
