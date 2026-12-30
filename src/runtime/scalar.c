@@ -885,6 +885,10 @@ int msl_core_game_data_init(MslCoreGameData* game_data, const char* data_root)
     }
     msl_core_bind_game_data(game_data);
     msl_ft_data_bind_motion_programs();
+#ifdef MSL_NATIVE_POSE
+    if (msl_pose_compile_landings(&game_data->fighter_pose_programs))
+        return -1;
+#endif
     // Append the optional Stadium archives after the standard shared data.
     if (preload_match_configuration(game_data, MSL_CORE_STAGE_POKEMON_STADIUM,
                                     MSL_CORE_CHAR_FOX, MSL_CORE_CHAR_FOX,

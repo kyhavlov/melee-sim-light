@@ -77,11 +77,10 @@ typedef struct MslFighterPoseJoint {
     uint16_t program_is_figa : 1;
     uint16_t program_filtered : 1;
     uint16_t decoder_synced : 1;
-    // Last integer frame published from the pose table, or
-    // MSL_FIGHTER_POSE_TABLE_FRAME_NONE when the decoder owns the tracks.
-    // Dropping out of the table path resyncs the track decoder at this
-    // exact integer frame so the wait-subtraction arithmetic reproduces the
-    // source engine's incremental accumulation bit-exactly.
+    // Index of the last published sample, or TABLE_FRAME_NONE for a decoder.
+    // A unit-rate table can restart the decoder at that exact integer frame.
+    // A shared landing clock counts advances from frame zero instead. On
+    // interruption, msl_expand replays those advances before releasing it.
     uint16_t last_table_frame : 11;
 #ifdef MSL_NATIVE_POSE
     int16_t msl_span;
@@ -120,6 +119,14 @@ typedef struct MslFighterPose {
     uint16_t ecb_count;
 } MslFighterPose;
 
+#ifdef MSL_NATIVE_POSE
+typedef struct MslPoseLanding {
+    float rate;
+    uint32_t start;
+    uint16_t count;
+} MslPoseLanding;
+#endif
+
 typedef struct MslFighterPoseProgram {
     FigaTree* tree;
     uint32_t node_start;
@@ -129,6 +136,9 @@ typedef struct MslFighterPoseProgram {
     uint32_t frame_value_count;
     uint16_t node_count;
     uint16_t sample_count;
+#ifdef MSL_NATIVE_POSE
+    MslPoseLanding landing[2]; // Normal and L-cancelled rates.
+#endif
 } MslFighterPoseProgram;
 
 typedef struct MslFighterPoseProgramNode {
@@ -179,6 +189,7 @@ void msl_fighter_pose_programs_deinit(MslFighterPosePrograms* programs);
 void msl_pose_begin(Fighter*, float start, float rate, bool loop);
 void msl_pose_attach(HSD_JObj*, FigaTree*, uint16_t id, uint16_t offset);
 void msl_pose_invalidate_body(HSD_JObj*);
+int msl_pose_compile_landings(MslFighterPosePrograms*);
 void msl_pose_compile_body(HSD_JObj*);
 bool msl_pose_tick_body(HSD_JObj*, bool blend);
 #else

@@ -4,7 +4,9 @@
 #include "ft/ftparts.h"
 #include "ft/inlines.h"
 
+#include <baselib/aobj.h>
 #include <baselib/jobj.h>
+#include <lb/lbanim.h>
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -29,6 +31,90 @@ typedef struct TopologyCheck {
 
 static MslCoreGameData game_data;
 static MslCoreMatch match;
+
+#ifdef MSL_NATIVE_POSE
+// Drive the same joint through a shared clock and the ordinary track
+// decoder. Also exercise LandingAir's rate change just after frame zero
+// and the return to incremental decoding halfway through a motion.
+static int msl_test_landing_pair(MslFighterPoseJoint* n, unsigned index,
+                                 const MslPoseLanding* l, bool split)
+{
+    const MslFighterPosePrograms* p = msl_bound.fighter_pose_programs;
+    HSD_JObj* body = n[0].joint;
+    HSD_JObj* reference = n[1].joint;
+    for (unsigned i = 0; i < 2; ++i) {
+        n[i].flags = AOBJ_FIRST_PLAY;
+        n[i].program_is_figa = 1;
+        n[i].program_node_index = index;
+        n[i].framerate = split ? 1 : l->rate;
+        n[i].end_frame = p->programs[p->nodes[index].program_index].tree->frames;
+    }
+    msl_pose_compile_body(body);
+    unsigned cut = split ? l->count / 2 + 1 : l->count;
+    for (unsigned tick = 0; tick < l->count; ++tick) {
+        if (split && tick == 1) {
+            msl_fighter_pose_set_tree_rate(body, l->rate);
+            msl_fighter_pose_set_tree_rate(reference, l->rate);
+        }
+        if (tick == cut)
+            msl_pose_invalidate_body(body);
+        if (tick >= cut) {
+            msl_fighter_pose_animate_joint(body);
+        } else if (!msl_pose_tick_body(body, false)) {
+            fprintf(stderr, "landing %u missed tick %u\n", index, tick);
+            return -1;
+        }
+        msl_rotation_owner(body);
+        msl_fighter_pose_animate_joint(reference);
+        if (memcmp(&body->rotate, &reference->rotate, sizeof(body->rotate)) ||
+            memcmp(&body->translate, &reference->translate, sizeof(Vec3)) ||
+            memcmp(&body->scale, &reference->scale, sizeof(Vec3)) ||
+            n[0].flags != n[1].flags || n[0].curr_frame != n[1].curr_frame ||
+            !!(n[0].flags & AOBJ_NO_ANIM) != (tick + 1 == l->count))
+        {
+            fprintf(stderr, "landing %u rate %g tick %u split %u\n",
+                    index, l->rate, tick, split);
+            return -1;
+        }
+    }
+    msl_fighter_pose_remove_tree(body);
+    msl_fighter_pose_remove_tree(reference);
+    return 0;
+}
+
+static int msl_test_landings(MslFighterPose* pose)
+{
+    const MslFighterPosePrograms* p = msl_bound.fighter_pose_programs;
+    uint16_t base = pose->joint_count;
+    HSD_JObj body = { .flags = JOBJ_CLASSICAL_SCALE };
+    HSD_JObj reference = { .flags = JOBJ_CLASSICAL_SCALE };
+    unsigned tested = 0;
+    msl_fighter_pose_register_tree(&body);
+    msl_fighter_pose_register_tree(&reference);
+    for (unsigned i = 0; i < p->program_count; ++i) {
+        const MslFighterPoseProgram* a = p->programs + i;
+        for (unsigned j = 0; j < ARRAY_SIZE(a->landing); ++j) {
+            const MslPoseLanding* l = &a->landing[j];
+            if (!l->rate)
+                continue;
+            for (unsigned k = 0; k < a->node_count; ++k) {
+                unsigned index = a->node_start + k;
+                MslFighterPoseJoint* n = pose->joints + base;
+                if (!p->nodes[index].track_count)
+                    continue;
+                if (msl_test_landing_pair(n, index, l, false) ||
+                    msl_test_landing_pair(n, index, l, true))
+                    return -1;
+                tested += l->count;
+            }
+        }
+    }
+    pose->joint_count = base;
+    printf("gameplay-parts: %u landing joint samples, full and interrupted\n",
+           tested);
+    return tested ? 0 : -1;
+}
+#endif
 
 static int msl_test_accessory_removal(void)
 {
@@ -354,6 +440,10 @@ int main(int argc, char** argv)
         if (msl_test_accessory_removal() != 0) {
             return 1;
         }
+#ifdef MSL_NATIVE_POSE
+        if (msl_test_landings(&match.fighter_pose) != 0)
+            return 1;
+#endif
         msl_core_match_destroy(&match);
     }
     msl_core_game_data_deinit(&game_data);

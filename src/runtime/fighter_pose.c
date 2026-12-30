@@ -21,6 +21,11 @@
 #include <baselib/spline.h>
 #include <melee/ft/types.h>
 #include <melee/ft/fighter.h>
+#ifdef MSL_NATIVE_POSE
+#include <melee/ft/ft_0852.h>
+#include <melee/ft/ftdata.h>
+#include <melee/ft/chara/ftCommon/forward.h>
+#endif
 #include <melee/ft/ftparts.h>
 #include <melee/lb/lb_00B0.h>
 #include <melee/lb/lbanim.h>
@@ -267,17 +272,26 @@ static MslFighterPoseJoint* msl_clock(MslFighterPoseJoint* n)
         return n;
     return r + r->msl_span - 1;
 }
+
+static void msl_resume_tracks(MslFighterPoseJoint* node);
+
 static void msl_expand(MslFighterPoseJoint* first)
 {
     msl_pose_freeze(first);
     MslFighterPoseJoint* head = first + first->msl_span - 1;
+    unsigned tick = head->last_table_frame;
+    bool synced = head->decoder_synced;
+    if (head->flags & AOBJ_NO_ANIM)
+        tick = MSL_FIGHTER_POSE_TABLE_FRAME_NONE;
     for (MslFighterPoseJoint* n = first; n < first + first->tree_count; n++) {
         n->msl_span = 0;
-        if (!(n->flags & AOBJ_NO_ANIM)) {
+        if (n == head || !(n->flags & AOBJ_NO_ANIM)) {
             n->flags = head->flags;
             n->curr_frame = head->curr_frame;
-            n->decoder_synced = head->decoder_synced;
-            n->last_table_frame = head->last_table_frame;
+            n->decoder_synced = synced;
+            n->last_table_frame = tick;
+            if (n->framerate != 1 && tick != MSL_FIGHTER_POSE_TABLE_FRAME_NONE)
+                msl_resume_tracks(n);
         }
     }
 }
@@ -292,7 +306,7 @@ static void msl_cancel(MslFighterPoseJoint* n)
     }
 }
 
-// Compile only ordinary, phase-aligned, unit-rate samples. Partial writes
+// Compile only ordinary, phase-aligned samples. Partial writes
 // and local translations stay ordered within their own command group.
 // Separation is valid only when the source tree has no joint constraints.
 void msl_pose_compile_body(HSD_JObj* root)
@@ -320,7 +334,7 @@ void msl_pose_compile_body(HSD_JObj* root)
         if (n->flags & AOBJ_NO_ANIM)
             continue;
         if (!n->program_is_figa || n->part_anim_flags ||
-            (n->flags & AOBJ_NO_UPDATE) || n->framerate != 1.0f ||
+            (n->flags & AOBJ_NO_UPDATE) ||
             !(n->end_frame > 0 &&
               n->end_frame < MSL_FIGHTER_POSE_TABLE_FRAME_NONE) ||
             !(n->curr_frame >= 0 && n->curr_frame == truncf(n->curr_frame)))
@@ -341,8 +355,33 @@ void msl_pose_compile_body(HSD_JObj* root)
         else
             nw++;
     }
-    if (!sample || !(sample->flags & AOBJ_FIRST_PLAY))
+    if (!sample)
         return;
+    // A landing sample starts at zero. Its tracks use a frame-major
+    // layout with each joint's fields packed in the same order as usual.
+    unsigned start = 0, stride = 0;
+    if (sample->framerate != 1) {
+        if (sample->curr_frame != 0 || sample->decoder_synced ||
+            (!(sample->flags & AOBJ_FIRST_PLAY) && sample->last_table_frame != 0))
+            return;
+        unsigned id = programs->nodes[sample->program_node_index].program_index;
+        const MslFighterPoseProgram* a = programs->programs + id;
+        const MslPoseLanding* l = a->landing;
+        if (l->rate != sample->framerate)
+            ++l;
+        if (!l->rate || l->rate != sample->framerate ||
+            sample->end_frame != a->tree->frames)
+            return;
+        for (MslFighterPoseJoint* n = first; n < end; ++n) {
+            if (!(n->flags & AOBJ_NO_ANIM) &&
+                programs->nodes[n->program_node_index].program_index != id)
+                return;
+        }
+        start = l->start;
+        stride = a->track_count;
+    } else if (!(sample->flags & AOBJ_FIRST_PLAY)) {
+        return;
+    }
     dst->rotations = nr;
     dst->writes = nw;
     unsigned hot = 0, passive = 0;
@@ -366,19 +405,26 @@ void msl_pose_compile_body(HSD_JObj* root)
         const MslFighterPoseProgramNode* b =
             programs->nodes + n->program_node_index;
         unsigned mask = b->field_mask & (n->program_filtered ? ~0x380u : ~0u);
+        unsigned offset = stride ? start + b->track_start : b->frame_value_offset;
+        unsigned step = stride ? stride : b->sample_stride;
         if (mask == 7) {
-
             MslPoseCommand* e = needed ? dst + hot++ : --rot;
             e->delta = delta;
-            e->start = b->frame_value_offset + 1;
-            e->stride = b->sample_stride;
+            e->start = offset + 1;
+            e->stride = step;
         } else {
             write->delta = delta;
-            write->start = b->frame_value_offset;
-            write->stride = b->sample_stride;
+            write->start = offset;
+            write->stride = step;
             write->mask = mask;
             ++write;
         }
+    }
+    // LandingAir sets the rate after frame zero. Its previous command stream
+    // has already frozen deferred joints, so write every slot from now on.
+    if (!(sample->flags & AOBJ_FIRST_PLAY)) {
+        hot = nr;
+        passive = first->tree_count - nr - nw;
     }
     dst->hot = hot;
     dst->passive = passive;
@@ -1482,6 +1528,9 @@ void msl_fighter_pose_set_tree_rate(HSD_JObj* root, float rate)
     MslFighterPoseJoint* root_node = pose_joint(root);
     uint16_t end;
     uint16_t i;
+#ifdef MSL_NATIVE_POSE
+    bool compiled = root_node && root_node->msl_span > 0;
+#endif
     msl_cancel(root_node);
     if (root_node == NULL) {
         return;
@@ -1493,6 +1542,10 @@ void msl_fighter_pose_set_tree_rate(HSD_JObj* root, float rate)
             pose->joints[i].framerate = rate;
         }
     }
+#ifdef MSL_NATIVE_POSE
+    if (compiled && rate != 1)
+        msl_pose_compile_body(root);
+#endif
 }
 
 static float parse_float(uint8_t** position, uint8_t fraction)
@@ -2227,6 +2280,147 @@ static int compact_program_values(MslFighterPosePrograms* programs)
 
 #endif
 
+#ifdef MSL_CORE_NATIVE
+static bool msl_sample_node(const MslFighterPoseProgram* a,
+                            const MslFighterPoseProgramNode* n, float* dst,
+                            unsigned stride, unsigned count, float rate)
+{
+    for (unsigned i = 0; i < n->track_count; ++i) {
+        const FigaTrack* source = a->tree->tracks + n->track_start + i;
+        MslFighterPoseTrack track = { 0 };
+        unsigned field = msl_srt_field(source->obj_type);
+        unsigned slot = mask_count(n->field_mask & ((1U << field) - 1));
+        init_track(&track, source);
+        request_track(&track, 0.0F);
+        for (unsigned k = 0; k < count; ++k) {
+            float v;
+            if (!interpret_track(NULL, &track, k ? rate : 0.0F, true, &v))
+                return false;
+            // Unit-rate values are clamped after constant-track compaction.
+            if (rate != 1 && field >= 4 && field < 7 && fabsf_bitwise(v) < 1e-3f)
+                v = 1e-3f;
+            dst[k * stride + slot] = v;
+        }
+    }
+    return true;
+}
+
+#ifdef MSL_NATIVE_POSE
+// Restoring the decoder from curr_frame loses the rounding of each track's
+// relative time across knots. Replay its additions only when a body splits.
+static void msl_resume_tracks(MslFighterPoseJoint* node)
+{
+    MslFighterPose* pose = active_pose();
+    if (!node->track_count)
+        materialize_figa_tracks(node);
+    for (unsigned i = 0; i < node->track_count; ++i) {
+        MslFighterPoseTrack* t = pose->tracks + node->track_start + i;
+        request_track(t, 0);
+        interpret_track(node, t, 0, false, NULL);
+        for (unsigned k = 0; k < node->last_table_frame; ++k)
+            interpret_track(node, t, node->framerate, false, NULL);
+    }
+    node->decoder_synced = 1;
+    node->last_table_frame = MSL_FIGHTER_POSE_TABLE_FRAME_NONE;
+}
+
+// Record the rates supplied by ftCo_LandingFallSpecial_Enter and
+// ftCo_LandingAir_EnterWithMsidLag. Scaled attributes or other callers
+// can supply different rates. Only an exact match uses a compiled sample.
+static void msl_add_landing(MslFighterPosePrograms* p, uint16_t token,
+                            float lag)
+{
+    if (!token || token > p->program_count ||
+        !(lag >= 1 && lag < MSL_FIGHTER_POSE_TABLE_FRAME_NONE))
+        return;
+    MslFighterPoseProgram* a = p->programs + token - 1;
+    if (!a->track_count || a->track_count > UINT16_MAX)
+        return;
+    // No key callbacks or terminal KEY writes are allowed in a shared clock.
+    for (unsigned t = 0; t < a->track_count; ++t)
+        if (!p->curve_offsets[a->track_map_start + t])
+            return;
+    float rate = (a->tree->frames + 0.1F) / lag;
+    if (!(rate > 0) || rate == 1)
+        return;
+    for (unsigned i = 0; i < ARRAY_SIZE(a->landing); ++i) {
+        if (!a->landing[i].rate || a->landing[i].rate == rate) {
+            a->landing[i].rate = rate;
+            return;
+        }
+    }
+}
+
+int msl_pose_compile_landings(MslFighterPosePrograms* p)
+{
+    for (int kind = 0; kind < FTKIND_MAX; ++kind) {
+        ftData* data = gFtDataList[kind];
+        if (!data || !data->x0 || !ftData_Table_Unk0[kind].data ||
+            ftData_Table_Unk0[kind].count <= ftCo_SM_LandingAirLw)
+            continue;
+        // After msl_ft_data_bind_motion_programs the low half of x14
+        // contains the one-based token. EscapeAir uses the common lag.
+        // refs/melee/src/melee/ft/kinds/ftCommon/ftCo_EscapeAir.c
+        msl_add_landing(p, (uint16_t) data->xC[ftCo_SM_LandingFallSpecial].x14,
+                        p_ftCommonData->x344);
+        ftCo_DatAttrs* attr = data->x0;
+        float lags[] = { attr->landingairn_lag, attr->landingairf_lag,
+                         attr->landingairb_lag, attr->landingairhi_lag,
+                         attr->landingairlw_lag };
+        for (unsigned i = 0; i < ARRAY_SIZE(lags); ++i) {
+            uint16_t token = (uint16_t) data->xC[ftCo_SM_LandingAirN + i].x14;
+            int cancel = lags[i] / p_ftCommonData->xE8;
+            msl_add_landing(p, token, lags[i]);
+            msl_add_landing(p, token, cancel ? cancel : 1);
+        }
+    }
+
+    size_t total = p->value_count;
+    for (unsigned i = 0; i < p->program_count; ++i) {
+        MslFighterPoseProgram* a = p->programs + i;
+        for (unsigned j = 0; j < ARRAY_SIZE(a->landing); ++j) {
+            if (!a->landing[j].rate)
+                continue;
+            MslPoseLanding* l = &a->landing[j];
+            l->start = total;
+            for (float f = 0; f < a->tree->frames; f += l->rate)
+                ++l->count;
+            ++l->count; // The final non-looping tick publishes before stopping.
+            total += l->count * a->track_count;
+        }
+    }
+    if (total >= MSL_POSE_DEFERRED)
+        return -1;
+    float* values = realloc(p->values, (total + 16) * sizeof(float));
+    if (!values)
+        return -1;
+    p->values = values;
+    p->value_count = total;
+    memset(values + total, 0, 16 * sizeof(float));
+    for (unsigned i = 0; i < p->program_count; ++i) {
+        MslFighterPoseProgram* a = p->programs + i;
+        for (unsigned j = 0; j < ARRAY_SIZE(a->landing); ++j) {
+            if (!a->landing[j].rate)
+                continue;
+            MslPoseLanding* l = &a->landing[j];
+            for (unsigned k = 0; k < a->node_count; ++k) {
+                const MslFighterPoseProgramNode* n = p->nodes + a->node_start + k;
+                if (!n->track_count)
+                    continue;
+                if (!n->sample_count || n->value_count != n->track_count ||
+                    !msl_sample_node(a, n, values + l->start + n->track_start,
+                                     a->track_count, l->count, l->rate)) {
+                    l->rate = 0;
+                    break;
+                }
+            }
+        }
+    }
+    return 0;
+}
+#endif
+#endif
+
 int msl_fighter_pose_programs_init(MslFighterPosePrograms* programs)
 {
 #ifdef MSL_CORE_NATIVE
@@ -2382,39 +2576,13 @@ int msl_fighter_pose_programs_init(MslFighterPosePrograms* programs)
         for (node_index = 0; node_index < program->node_count; ++node_index) {
             MslFighterPoseProgramNode* node =
                 &programs->nodes[program->node_start + node_index];
-            uint32_t local_track;
-            if (node->sample_stride == 0) {
-                continue;
-            }
-            for (local_track = 0; local_track < node->track_count;
-                 ++local_track)
-            {
-                const FigaTrack* source =
-                    &program->tree->tracks[node->track_start + local_track];
-                MslFighterPoseTrack track = { 0 };
-                uint16_t lower_mask =
-                    (uint16_t) (node->field_mask &
-                                ((1U << msl_srt_field(source->obj_type)) - 1));
-                uint32_t slot = mask_count(lower_mask);
-                uint32_t sample;
-                init_track(&track, source);
-                request_track(&track, 0.0F);
-                for (sample = 0; sample < program->sample_count; ++sample) {
-                    float value;
-                    if (interpret_track(NULL, &track,
-                                        sample == 0 ? 0.0F : 1.0F, true,
-                                        &value))
-                    {
-                        uint32_t value_index =
-                            program->value_start +
-                            sample * program->frame_value_count +
-                            node->frame_value_offset + slot;
-                        programs->values[value_index] = value;
-                    } else {
-                        node->sample_stride = 0;
-                    }
-                }
-            }
+            if (node->sample_stride &&
+                !msl_sample_node(program, node,
+                                 programs->values + program->value_start +
+                                     node->frame_value_offset,
+                                 program->frame_value_count,
+                                 program->sample_count, 1.0F))
+                node->sample_stride = 0;
         }
     }
     if (compact_program_values(programs) != 0) {
@@ -2944,7 +3112,8 @@ float msl_fighter_pose_tree_end(HSD_JObj* root)
 #ifdef MSL_NATIVE_POSE
 
 // ftAnim_8006E9B4 owns the advance. Use the original AObj callback boundary.
-// Revert to independent clocks before a nontrivial end/rewind or decoder step.
+// A landing includes the last, possibly overshooting, non-looping sample.
+// Other nontrivial ends and rewinds still use the individual clocks.
 bool msl_pose_tick_body(HSD_JObj* root, bool blend)
 {
     MslFighterPoseJoint* first = pose_joint(root);
@@ -2956,11 +3125,14 @@ bool msl_pose_tick_body(HSD_JObj* root, bool blend)
     u32 flags = sample->flags;
     float next = sample->curr_frame;
     if (!(flags & AOBJ_FIRST_PLAY))
-        next += 1;
+        next += sample->framerate;
     flags &= ~(AOBJ_FIRST_PLAY | AOBJ_REWINDED);
     if (next >= sample->end_frame) {
-        if ((flags & AOBJ_LOOP) && next == sample->end_frame &&
-            sample->rewind_frame == 0.0f && !sample->decoder_synced) {
+        if (sample->framerate != 1 && !(flags & AOBJ_LOOP)) {
+            flags |= AOBJ_NO_ANIM;
+        } else if (sample->framerate == 1 && (flags & AOBJ_LOOP) &&
+                   next == sample->end_frame && sample->rewind_frame == 0.0f &&
+                   !sample->decoder_synced) {
             next = 0.0f;
             flags |= AOBJ_REWINDED;
         } else {
@@ -2971,6 +3143,10 @@ bool msl_pose_tick_body(HSD_JObj* root, bool blend)
     unsigned keep = blend ? ~0u : ~JOBJ_USE_QUATERNION;
     const MslFighterPosePrograms* programs = active_programs();
     unsigned tick = next, active = 0;
+    // The command index counts steps, while curr_frame still follows the
+    // source float additions. Loop and end events go through msl_expand.
+    if (sample->framerate != 1)
+        tick = sample->flags & AOBJ_FIRST_PLAY ? 0 : sample->last_table_frame + 1;
     HSD_AObjInitEndCallBack();
     MslFighterPose* pose = active_pose();
     const MslPoseCommand* op = pose->msl_stream + (first - pose->joints);
@@ -3037,7 +3213,12 @@ bool msl_pose_tick_body(HSD_JObj* root, bool blend)
     sample->flags = flags;
     sample->decoder_synced = 0;
     sample->last_table_frame = tick;
-    msl_core_aobj_context()->active_count = active;
+    if (flags & AOBJ_NO_ANIM) {
+        msl_expand(first);
+        msl_core_aobj_context()->ended_count = active;
+    } else {
+        msl_core_aobj_context()->active_count = active;
+    }
     HSD_AObjInvokeCallBacks();
     return true;
 }

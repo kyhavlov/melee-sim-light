@@ -539,7 +539,7 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
                         AOBJ_ARG_AF, anim_rate);
     }
 #ifdef MSL_NATIVE_POSE
-    if (fp->kind != FTKIND_KIRBY && anim_rate == 1.0F) {
+    if (fp->kind != FTKIND_KIRBY) {
         msl_pose_compile_body(anim_blend_frames == 0 ? root_jobj : anim_jobj);
     }
 #endif
