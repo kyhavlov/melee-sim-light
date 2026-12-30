@@ -1010,62 +1010,71 @@ HSD_Joint* ftAnim_8006F994(Fighter* fp, HSD_JObj* jobj, HSD_Joint* joint)
     }
 }
 
-void ftAnim_8006FA58(Fighter* fp, Fighter_Part part, HSD_Joint* joint)
+// ftAnim_8006FA58 and ftAnim_8006FB88 differ only in the target
+// skeleton and the quaternion flag on rotation-preserving parts.
+static inline void msl_restore_part(Fighter* fp, int i, HSD_JObj* dst,
+                                    HSD_Joint* joint, bool blend)
+{
+    bool scaled = i == fp->ft_data->x8->x10;
+    if (msl_fighter_part_flag_b0(fp, i)) {
+        if (scaled)
+            lb_8000B760(dst, joint);
+        else
+            lb_8000B6A4(dst, joint);
+        if (blend)
+            HSD_JObjClearFlags(dst, JOBJ_USE_QUATERNION);
+    } else if (!msl_fighter_part_flag_b5(fp, i)) {
+        if (scaled)
+            lb_8000B5DC(dst, joint);
+        else
+            lb_8000B4FC(dst, joint);
+    }
+    if (scaled)
+        ftCommon_8007F6A4(fp, dst);
+}
+
+static inline void msl_restore_pose(Fighter* fp, Fighter_Part part,
+                                    HSD_Joint* joint, bool blend)
 {
     int i = part;
     s32 depth = 0;
 
+#ifdef MSL_NATIVE_POSE
+    // Full costume resets can walk the retained parts directly. The
+    // filtered loader records the authored joint's DAT id on both trees.
+    // Optional attachments are outside the costume. Omitted visual parts
+    // all name one detached placeholder and own no animation state.
+    if (part == FtPart_TransN && joint == fp->x108_costume_joint->child) {
+        int count = ftPartsTable[fp->kind]->parts_num;
+        for (; i < count; ++i) {
+            FighterBone* bone = &fp->parts[i];
+            if (!bone->flags_b1 || bone->flags_b2 ||
+                (bone->joint->flags & JOBJ_MSL_GAMEPLAY_COLD))
+                continue;
+            HSD_JObj* dst = get_part_joint(fp, i, blend);
+            msl_restore_part(fp, i, dst,
+                             msl_hsd_native_dat_pointer_from_id(dst->id), blend);
+        }
+        return;
+    }
+#endif
     while (joint != NULL) {
-        while (ftParts_8007506C(fp->kind, i) != 0) {
+        while (ftParts_8007506C(fp->kind, i) != 0)
             i++;
-        }
-        if (i == fp->ft_data->x8->x10) {
-            if (msl_fighter_part_flag_b0(fp, i)) {
-                lb_8000B760(fp->parts[i].joint, joint);
-            } else if (!msl_fighter_part_flag_b5(fp, i)) {
-                lb_8000B5DC(fp->parts[i].joint, joint);
-            }
-            ftCommon_8007F6A4(fp, fp->parts[i].joint);
-        } else {
-            if (msl_fighter_part_flag_b0(fp, i)) {
-                lb_8000B6A4(fp->parts[i].joint, joint);
-            } else if (!msl_fighter_part_flag_b5(fp, i)) {
-                lb_8000B4FC(fp->parts[i].joint, joint);
-            }
-        }
+        msl_restore_part(fp, i, get_part_joint(fp, i, blend), joint, blend);
         i++;
         ftAnim_GetNextJointInTree(&joint, &depth);
     }
 }
 
+void ftAnim_8006FA58(Fighter* fp, Fighter_Part part, HSD_Joint* joint)
+{
+    msl_restore_pose(fp, part, joint, false);
+}
+
 void ftAnim_8006FB88(Fighter* fp, Fighter_Part part, HSD_Joint* joint)
 {
-    int i = part;
-    s32 depth = 0;
-
-    while (joint != NULL) {
-        while (ftParts_8007506C(fp->kind, i) != 0) {
-            i++;
-        }
-        if (i == fp->ft_data->x8->x10) {
-            if (msl_fighter_part_flag_b0(fp, i)) {
-                lb_8000B760(fp->parts[i].x4_jobj2, joint);
-                HSD_JObjClearFlags(fp->parts[i].x4_jobj2, JOBJ_USE_QUATERNION);
-            } else if (!msl_fighter_part_flag_b5(fp, i)) {
-                lb_8000B5DC(fp->parts[i].x4_jobj2, joint);
-            }
-            ftCommon_8007F6A4(fp, fp->parts[i].x4_jobj2);
-        } else {
-            if (msl_fighter_part_flag_b0(fp, i)) {
-                lb_8000B6A4(fp->parts[i].x4_jobj2, joint);
-                HSD_JObjClearFlags(fp->parts[i].x4_jobj2, JOBJ_USE_QUATERNION);
-            } else if (!msl_fighter_part_flag_b5(fp, i)) {
-                lb_8000B4FC(fp->parts[i].x4_jobj2, joint);
-            }
-        }
-        i++;
-        ftAnim_GetNextJointInTree(&joint, &depth);
-    }
+    msl_restore_pose(fp, part, joint, true);
 }
 
 void ftAnim_8006FCE4(Fighter* fp, bool do_blending)
@@ -1140,6 +1149,17 @@ void ftAnim_8006FE48(Fighter_GObj* fighter_gobj)
 #endif
 }
 
+static inline bool msl_blend_part(Fighter* fp, int i)
+{
+    if (!fp->parts[i].flags_b1)
+        return false;
+#ifdef MSL_NATIVE_POSE
+    if (fp->parts[i].joint->flags & JOBJ_MSL_GAMEPLAY_COLD)
+        return false;
+#endif
+    return msl_fighter_part_can_animate(fp, i);
+}
+
 void ftAnim_8006FE9C(Fighter* fp, Fighter_Part start, float t, float t_inv)
 {
     int i;
@@ -1149,9 +1169,7 @@ void ftAnim_8006FE9C(Fighter* fp, Fighter_Part start, float t, float t_inv)
     size_t blend_count = 0;
 #endif
     for (i = start; i < ftPartsTable[fp->kind]->parts_num; i++) {
-        if (fp->parts[i].flags_b1 &&
-            msl_fighter_part_can_animate(fp, i))
-        {
+        if (msl_blend_part(fp, i)) {
             if (fp->parts[i].flags_b4) {
                 lbCopyJObjSRT(fp->parts[i].x4_jobj2, fp->parts[i].joint);
             } else {
@@ -1174,9 +1192,7 @@ void ftAnim_8006FF74(Fighter* fp, Fighter_Part start)
 {
     int i;
     for (i = start; i < ftPartsTable[fp->kind]->parts_num; i++) {
-        if (fp->parts[i].flags_b1 &&
-            msl_fighter_part_can_animate(fp, i))
-        {
+        if (msl_blend_part(fp, i)) {
             lbCopyJObjSRT(fp->parts[i].x4_jobj2, fp->parts[i].joint);
         }
     }
