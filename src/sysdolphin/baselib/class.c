@@ -341,7 +341,8 @@ void hsdFreeMemPiece(void* mem, s32 size)
     }
 }
 
-static void msl_reserve_class_pieces(HSD_MemoryEntry* entry, u32 minimum_free)
+static void msl_reserve_class_pieces(HSD_MemoryEntry* entry, u32 minimum_free,
+                                     const u8* rank)
 {
     if (entry->nb_free >= minimum_free) {
         return;
@@ -354,7 +355,10 @@ static void msl_reserve_class_pieces(HSD_MemoryEntry* entry, u32 minimum_free)
     // reserve and can take pieces from another size class.
     entry->nb_alloc += count;
     for (u32 i = 0; i < count; ++i) {
-        hsdFreeMemPiece(pieces + i * entry->size, entry->size);
+        // hsdAllocMemPiece pops the head. Enqueue ranked pieces backwards.
+        u32 offset = rank ? rank[count - 1 - i] : i;
+        HSD_ASSERT(0x1003, offset < count);
+        hsdFreeMemPiece(pieces + offset * entry->size, entry->size);
     }
 }
 
@@ -412,15 +416,21 @@ void hsdPreallocateMemPieces(u32 minimum_free)
             }
         }
 #endif
-        msl_reserve_class_pieces(entry, minimum_free);
+        msl_reserve_class_pieces(entry, minimum_free, NULL);
     }
 }
 
 #ifdef MSL_CORE_NATIVE
+void msl_class_place(s32 size, u32 count, const u8* rank)
+{
+    HSD_MemoryEntry* entry = GetMemoryEntry((size + 31) / 32 - 1);
+    msl_reserve_class_pieces(entry, entry->nb_free + count, rank);
+}
+
 void msl_class_reserve_pieces(s32 size, u32 minimum_free)
 {
     HSD_MemoryEntry* entry = GetMemoryEntry((size + 31) / 32 - 1);
-    msl_reserve_class_pieces(entry, minimum_free);
+    msl_reserve_class_pieces(entry, minimum_free, NULL);
 }
 #endif
 

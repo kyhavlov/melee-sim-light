@@ -108,6 +108,11 @@ _Static_assert(sizeof(MslFighterPoseJoint) ==
                "fighter pose joint must not grow per-Match state");
 #endif
 
+typedef struct MslRigLane {
+    uint32_t offset;
+    uint16_t fields;
+} MslRigLane;
+
 typedef struct MslFighterPose {
 #ifdef MSL_NATIVE_POSE
     struct MslPoseCommand* msl_stream;
@@ -116,8 +121,9 @@ typedef struct MslFighterPose {
     MslFighterPoseTrack* tracks;
     struct {
 #ifdef MSL_NATIVE_POSE
-        int32_t link[MSL_FIGHTER_POSE_ECB_JOINT_CAPACITY];
-        uint8_t width;
+        MslRigLane local[MSL_FIGHTER_POSE_ECB_JOINT_CAPACITY];
+        int32_t first;
+        uint8_t width, program;
 #endif
         uint16_t origin;
         uint16_t joint_count;

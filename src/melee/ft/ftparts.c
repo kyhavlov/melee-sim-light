@@ -30,6 +30,7 @@
 #define MAX_FT_PARTS 140
 
 #ifdef MSL_CORE_NATIVE
+#include "platform/memory.h"
 #include "runtime/fighter_pose.h"
 #include "runtime/context.h"
 #include "runtime/source_state.h"
@@ -703,6 +704,51 @@ void ftParts_80074194(Fighter* fighter, FighterBone* bone, HSD_JObj* jobj,
 }
 
 #ifdef MSL_CORE_NATIVE
+#ifdef MSL_NATIVE_POSE
+// ftData.x44 names the six collision samples by part. Their ancestors
+// form the prefix used by the pose program. Keep the source loader and
+// its preorder intact by supplying the allocation order up front.
+static bool msl_rig_needs(HSD_Joint* joint, const u8* parts, u8* active,
+                          unsigned* next, unsigned count, const ftData_x44_t* data)
+{
+    bool required = false;
+    for (; joint; joint = joint->next) {
+        HSD_ASSERT(501, *next < count);
+        unsigned i = (*next)++;
+        unsigned p = parts[i];
+        bool hot = p == data->unk0 || p == data->unk2 || p == data->unk4 ||
+                   p == data->unk6 || p == data->unk8 || p == data->unkA;
+        if (!(joint->flags & JOBJ_INSTANCE))
+            hot |= msl_rig_needs(joint->child, parts, active, next, count, data);
+        active[i] = hot;
+        required |= hot;
+    }
+    return required;
+}
+
+static void msl_rig_place(Fighter* fp, HSD_Joint* joint, const u8* parts,
+                          const u8* keep, unsigned count, bool interpolation)
+{
+    if (msl_core_memory_context()->sealed)
+        return;
+    u8 active[MAX_FT_PARTS] = { 0 };
+    u8 rank[MAX_FT_PARTS];
+    if (!interpolation && fp->ft_data->x44) {
+        unsigned next = 0;
+        msl_rig_needs(joint, parts, active, &next, count, fp->ft_data->x44);
+        HSD_ASSERT(502, next == count);
+    }
+    unsigned cold = 0, hot = 0, placed = 0;
+    for (unsigned i = 0; i < count; i++)
+        cold += keep[i] && active[i];
+    for (unsigned i = 0; i < count; i++) {
+        if (keep[i])
+            rank[placed++] = active[i] ? hot++ : cold++;
+    }
+    msl_class_place(sizeof(HSD_JObj), placed, rank);
+}
+#endif
+
 static HSD_JObj* ftParts_HeadlessLoadCompact(Fighter* fp, HSD_Joint* joint,
                                              bool interpolation)
 {
@@ -746,6 +792,10 @@ static HSD_JObj* ftParts_HeadlessLoadCompact(Fighter* fp, HSD_Joint* joint,
     }
     HSD_ASSERT(500, node_count > 0 && keep_by_node[0]);
     HSD_ASSERT(500, has_cold_node);
+#ifdef MSL_NATIVE_POSE
+    msl_rig_place(fp, joint, part_by_node, keep_by_node, node_count,
+                  interpolation);
+#endif
     root = msl_core_HSD_JObjLoadJointFiltered(
         joint, keep_by_node, node_count, jobj_by_node, depth_by_node);
     for (node = 0; node < node_count; ++node) {

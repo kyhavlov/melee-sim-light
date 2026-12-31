@@ -119,11 +119,10 @@ static int msl_test_landings(MslFighterPose* pose)
 
 #ifdef MSL_NATIVE_POSE
 // Check every intermediate matrix, including siblings and the scalar tail.
-// Use the last constructed fighter after the animation tests are finished.
-static int msl_test_ecb_matrices(void)
+// Exercise both the complete unit-scale calculation and a general walk.
+static int msl_test_ecb_matrices(Fighter* fp, bool unit)
 {
     MslFighterPose* pose = &match.fighter_pose;
-    Fighter* fp = GET_FIGHTER(match.fighters[0]);
     HSD_JObj** joints = fp->coll_data.ecb_source.x10C_joint;
     Vec3 origins[6];
     unsigned binding = 0;
@@ -132,13 +131,21 @@ static int msl_test_ecb_matrices(void)
         ++binding;
     if (binding == pose->ecb_count || pose->ecb[binding].joint_count < 9)
         return -1;
+    if (!pose->ecb[binding].program) {
+        fprintf(stderr, "Unbound collision rig for kind %d\n", fp->kind);
+        return -1;
+    }
     uint16_t* ids = pose->ecb[binding].joints;
+    HSD_JObj* root = pose->joints[ids[0]].joint;
+    root->flags |= JOBJ_MTX_DIRTY | JOBJ_CLASSICAL_SCALE;
     for (unsigned k = 1; k < pose->ecb[binding].joint_count; k++) {
         HSD_JObj* j = pose->joints[ids[k] & 0x7fff].joint;
         msl_rotation_owner(j)->rotate =
             (Quaternion) { 0.17f * k, -0.25f * k, k % 2 ? -0.f : 1.25f, 0.f };
         j->flags = (j->flags & ~JOBJ_USE_QUATERNION) | JOBJ_MTX_DIRTY;
-        j->scale = (Vec3) { 1.125f, 0.53f, 1.875f };
+        j->flags |= JOBJ_CLASSICAL_SCALE;
+        j->scale = unit ? (Vec3) { 1.0f, 1.0f, 1.0f }
+                        : (Vec3) { 1.125f, 0.53f, 1.875f };
     }
     msl_fighter_pose_transform_origins(joints, origins);
     for (unsigned k = 1; k < pose->ecb[binding].joint_count; k++) {
@@ -469,6 +476,18 @@ int main(int argc, char** argv)
                         fighter->name, costume);
                 return 1;
             }
+#ifdef MSL_NATIVE_POSE
+            Fighter* fp = GET_FIGHTER(match.fighters[0]);
+            if (msl_test_ecb_matrices(fp, true) != 0 ||
+                msl_test_ecb_matrices(fp, false) != 0)
+                return 1;
+            if (match.follower_fighters[0]) {
+                fp = GET_FIGHTER(match.follower_fighters[0]);
+                if (msl_test_ecb_matrices(fp, true) != 0 ||
+                    msl_test_ecb_matrices(fp, false) != 0)
+                    return 1;
+            }
+#endif
         }
         printf("gameplay-parts: %-6s costumes=%u parts=%d live=%d cold=%d\n",
                fighter->name, costumes->numCostumes, physical_count,
@@ -480,8 +499,7 @@ int main(int argc, char** argv)
             return 1;
         }
 #ifdef MSL_NATIVE_POSE
-        if (msl_test_landings(&match.fighter_pose) != 0 ||
-            msl_test_ecb_matrices() != 0)
+        if (msl_test_landings(&match.fighter_pose) != 0)
             return 1;
 #endif
         msl_core_match_destroy(&match);

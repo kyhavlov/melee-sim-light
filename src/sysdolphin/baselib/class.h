@@ -90,6 +90,7 @@ void* hsdAllocMemPiece(s32 size);
 void hsdFreeMemPiece(void* mem, s32 size);
 void hsdPreallocateMemPieces(u32 minimum_free);
 #ifdef MSL_CORE_NATIVE
+void msl_class_place(s32 size, u32 count, const u8* rank);
 void msl_class_reserve_pieces(s32 size, u32 minimum_free);
 #endif
 void* hsdNew(HSD_ClassInfo*);

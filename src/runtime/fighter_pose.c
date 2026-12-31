@@ -159,6 +159,7 @@ typedef struct MslBodySlot {
     union {
         struct { uint8_t count, active; }; // slot 0
         uint16_t stride; // slot 1, shared across all nonconstant channels
+        struct { uint8_t width, rig; }; // slot 2, direct collision channels
     };
     uint8_t part, rank;
     uint16_t mask;
@@ -341,8 +342,38 @@ static inline MslPoseTopology* msl_topology(MslFighterPose* pose)
 {
     return (MslPoseTopology*)(pose->msl_stream + pose->joint_capacity);
 }
-// All live fighters' joints and their controllers move together with the match
-// arena.
+
+// Parent indices of the six ECB joints and their ancestors in retained
+// preorder, derived from ftData.x44 and the costume skeleton. Select by
+// exact topology, so a changed costume can run any compatible program.
+// Regenerate with tools/build/derive_gameplay_parts_mask.py --rigs.
+#define MSL_RIG_PROGRAMS(X) \
+    X(1, 0, 1, 2, 3, 4, 5, 6, 7, 5, 9, 10, 5, 12, 13, 4, 15, 16, 4, 18, 19) \
+    X(2, 0, 1, 2, 3, 4, 5, 6, 4, 8, 9, 4, 11, 12, 13, 14, 12, 16, 12, 18, 19) \
+    X(3, 0, 1, 2, 3, 4, 5, 6, 4, 8, 9, 4, 11, 12, 13, 14, 15, 16, 12, 18, 12, 20, 21, 22, 23) \
+    X(4, 0, 1, 2, 3, 4, 5, 5, 7, 8, 9, 10, 4, 12, 13, 14, 15, 16, 4, 18, 19, 20, 21, 22) \
+    X(5, 0, 1, 2, 3, 4, 5, 6, 4, 8, 9, 4, 11, 12, 13, 14, 12, 16, 17, 12, 19, 20) \
+    X(6, 0, 1, 2, 3, 4, 5, 6, 4, 8, 9, 4, 11, 12, 13, 12, 15, 16) \
+    X(7, 0, 1, 2, 3, 4, 5, 6, 7, 5, 9, 5, 11, 12, 4, 14, 15, 4, 17, 18) \
+    X(8, 0, 1, 2, 3, 4, 5, 6, 4, 8, 9, 4, 4, 12, 13, 14, 15, 13, 17, 13, 19, 20) \
+    X(9, 0, 1, 2, 3, 4, 5, 5, 7, 8, 9, 5, 11, 12, 13, 14, 4, 16, 17, 18, 19, 20, 4, 22, 23, 24, 25, 26) \
+    X(10, 0, 1, 2, 3, 4, 5, 6, 4, 8, 9, 4, 11, 12, 13, 14, 15, 16, 17, 12, 19, 20, 12, 22, 23, 24, 25, 26)
+
+#define MSL_RIG_TOPOLOGY(id, ...) \
+    static const u8 msl_parents_##id[] = { __VA_ARGS__ };
+MSL_RIG_PROGRAMS(MSL_RIG_TOPOLOGY)
+#undef MSL_RIG_TOPOLOGY
+
+static unsigned msl_bind_rig(unsigned n, const uint8_t* pred)
+{
+#define MSL_RIG_CHECK(id, ...) \
+    if (n == sizeof(msl_parents_##id) && !memcmp(pred, msl_parents_##id, n)) \
+        return id;
+    MSL_RIG_PROGRAMS(MSL_RIG_CHECK)
+#undef MSL_RIG_CHECK
+    return 0;
+}
+
 static void msl_reindex(MslFighterPose* pose)
 {
     MslPoseTopology* plan = msl_topology(pose);
@@ -356,18 +387,33 @@ static void msl_reindex(MslFighterPose* pose)
     }
     for (unsigned b = 0; b < pose->ecb_count; b++) {
         unsigned n = pose->ecb[b].joint_count;
-        bool can =
-            n > 1 && plan[pose->ecb[b].joints[0] & 0x7fff].parent == UINT16_MAX;
-        for (unsigned k = 0; k < n; k++) {
+        uint8_t parent[MSL_FIGHTER_POSE_ECB_JOINT_CAPACITY];
+        unsigned first = pose->ecb[b].joints[0] & 0x7fff;
+        uintptr_t root = (uintptr_t) pose->joints[first].joint;
+        bool can = n > 1 && plan[first].parent == UINT16_MAX &&
+                   plan[first].delta != INT32_MIN;
+        for (unsigned k = 0; k < n; ++k) {
             unsigned index = pose->ecb[b].joints[k], i = index & 0x7fff;
-            pose->ecb[b].link[k] = plan[i].delta;
-            if (plan[i].delta == INT32_MIN || pose->joints[i].path ||
-                (k && !(index & 0x8000)))
-                can = false;
             if (plan[i].parent != UINT16_MAX)
                 plan[i].parent |= 0x8000;
+            if (pose->joints[i].path)
+                can = false;
+            if (!k)
+                continue;
+            // A changed attachment or non-contiguous allocation follows
+            // the general path. Test addresses before using array indices.
+            HSD_JObj* j = pose->joints[i].joint;
+            uintptr_t offset = (uintptr_t) j->parent - root;
+            if (!(index & 0x8000) ||
+                (uintptr_t) j - root != k * sizeof(*j) ||
+                offset >= k * sizeof(*j) || offset % sizeof(*j))
+                can = false;
+            parent[k - 1] = offset / sizeof(*j);
         }
-        pose->ecb[b].width = can ? n - 1 : 0;
+        unsigned code = can ? msl_bind_rig(n - 1, parent) : 0;
+        pose->ecb[b].first = plan[first].delta;
+        pose->ecb[b].program = code;
+        pose->ecb[b].width = code ? n - 1 : 0;
     }
 }
 
@@ -1081,10 +1127,61 @@ static inline bool msl_direct_euler(const HSD_JObj* j, uint16_t slot)
            !j->scl && !j->parent->scl;
 }
 
-static inline __attribute__((always_inline)) unsigned
-msl_pose_euler_groups(HSD_JObj* const* joints, const uint16_t* slots,
-                      const float* sine, const float* cosine, unsigned count,
-                      bool unit)
+typedef struct MslLocalGroup {
+    __m512 x, y, z;
+} MslLocalGroup;
+
+static inline __attribute__((always_inline)) MslLocalGroup msl_local_group(
+    HSD_JObj* a, HSD_JObj* b, HSD_JObj* c, HSD_JObj* d, const float* sine,
+    const float* cosine, unsigned start, bool unit)
+{
+    const __m512i xyz =
+        _mm512_setr_epi32(0, 1, 2, 0, 3, 4, 5, 0, 6, 7, 8, 0, 9, 10, 11, 0);
+    __m512 s =
+        _mm512_permutexvar_ps(xyz, _mm512_maskz_loadu_ps(0xfff, sine + start));
+    __m512 r = _mm512_permutexvar_ps(
+        xyz, _mm512_maskz_loadu_ps(0xfff, cosine + start));
+    __m512 t = msl_pack_xyz(&a->translate, &b->translate, &c->translate,
+                            &d->translate);
+    __m512 scale =
+        unit ? _mm512_set1_ps(1.0f)
+             : msl_pack_xyz(&a->scale, &b->scale, &c->scale, &d->scale);
+
+    // HSD_MtxSRT: first two rows rotate (cy, sx*sy, cx*sy) and
+    // (0, cx, -sx) about Z. X scale is applied before this rotation,
+    // Y and Z scale after it. Row two scales before multiplying by cy.
+#define MSL_SINCOS_LANES(x, y, z)                                              \
+    _mm512_permutex2var_ps(s,                                                  \
+                           _mm512_setr_epi32(x, y, z, 0, 4 + x, 4 + y, 4 + z,  \
+                                             0, 8 + x, 8 + y, 8 + z, 0,        \
+                                             12 + x, 12 + y, 12 + z, 0),       \
+                           r)
+    __m512 v = MSL_SINCOS_LANES(17, 0, 16);
+    __m512 u = MSL_SINCOS_LANES(0, 16, 0);
+    __m512 z = MSL_SINCOS_LANES(1, 0, 16);
+#undef MSL_SINCOS_LANES
+    __m512 sz = _mm512_permute_ps(s, 0xaa);
+    __m512 cz = _mm512_permute_ps(r, 0xaa);
+    __m512 neg_zero = _mm512_set1_ps(-0.0f);
+    v = _mm512_mask_mul_ps(v, 0x6666, v, _mm512_permute_ps(s, 0x55));
+    u = _mm512_mask_sub_ps(u, 0x4444, neg_zero, u);
+    __m512 x = _mm512_fmsub_ps(v, cz, _mm512_mul_ps(sz, u));
+    __m512 y = _mm512_fmadd_ps(v, sz, _mm512_mul_ps(cz, u));
+    __m512 scaled = _mm512_mul_ps(v, scale);
+    x = _mm512_mask_mul_ps(_mm512_mul_ps(x, scale), 0x1111, scaled, cz);
+    y = _mm512_mask_mul_ps(_mm512_mul_ps(y, scale), 0x1111, scaled, sz);
+    z = _mm512_mul_ps(_mm512_mask_sub_ps(z, 0x1111, neg_zero, z), scale);
+    z = _mm512_mask_mul_ps(z, 0x6666, z, _mm512_permute_ps(r, 0x55));
+    x = _mm512_mask_mov_ps(x, 0x8888, _mm512_permute_ps(t, 0x00));
+    y = _mm512_mask_mov_ps(y, 0x8888, _mm512_permute_ps(t, 0x55));
+    z = _mm512_mask_mov_ps(z, 0x8888, _mm512_permute_ps(t, 0xaa));
+
+    return (MslLocalGroup){x, y, z};
+}
+
+static unsigned msl_pose_euler_groups(HSD_JObj* const* joints,
+                                      const uint16_t* slots, const float* sine,
+                                      const float* cosine, unsigned count)
 {
     HSD_JObj* last = NULL;
     __m512 world = _mm512_setzero_ps();
@@ -1095,51 +1192,17 @@ msl_pose_euler_groups(HSD_JObj* const* joints, const uint16_t* slots,
         HSD_JObj* b = joints[i + 1];
         HSD_JObj* c = joints[i + 2];
         HSD_JObj* d = joints[i + 3];
-        if (!unit && (!msl_direct_euler(a, slots[i]) ||
-                      !msl_direct_euler(b, slots[i + 1]) ||
-                      !msl_direct_euler(c, slots[i + 2]) ||
-                      !msl_direct_euler(d, slots[i + 3])))
+        if (!msl_direct_euler(a, slots[i]) ||
+            !msl_direct_euler(b, slots[i + 1]) ||
+            !msl_direct_euler(c, slots[i + 2]) ||
+            !msl_direct_euler(d, slots[i + 3]))
             break;
 
         // Consecutive direct slots contain twelve floats without padding.
-        unsigned start = (unit ? i : slots[i]) * 3;
-        const __m512i xyz = _mm512_setr_epi32(
-            0, 1, 2, 0, 3, 4, 5, 0, 6, 7, 8, 0, 9, 10, 11, 0);
-        __m512 s = _mm512_permutexvar_ps(
-            xyz, _mm512_maskz_loadu_ps(0xfff, sine + start));
-        __m512 r = _mm512_permutexvar_ps(
-            xyz, _mm512_maskz_loadu_ps(0xfff, cosine + start));
-        __m512 t = msl_pack_xyz(&a->translate, &b->translate, &c->translate,
-                                &d->translate);
-        __m512 scale =
-            unit ? _mm512_set1_ps(1.0f)
-                 : msl_pack_xyz(&a->scale, &b->scale, &c->scale, &d->scale);
-
-        // HSD_MtxSRT: first two rows rotate (cy, sx*sy, cx*sy) and
-        // (0, cx, -sx) about Z. X scale is applied before this rotation,
-        // Y and Z scale after it. Row two scales before multiplying by cy.
-#define MSL_SINCOS_LANES(x, y, z)                                            \
-    _mm512_permutex2var_ps(s, _mm512_setr_epi32(                             \
-        x, y, z, 0, 4+x, 4+y, 4+z, 0, 8+x, 8+y, 8+z, 0, 12+x, 12+y, 12+z, 0), r)
-        __m512 v = MSL_SINCOS_LANES(17, 0, 16);
-        __m512 u = MSL_SINCOS_LANES(0, 16, 0);
-        __m512 z = MSL_SINCOS_LANES(1, 0, 16);
-#undef MSL_SINCOS_LANES
-        __m512 sz = _mm512_permute_ps(s, 0xaa);
-        __m512 cz = _mm512_permute_ps(r, 0xaa);
-        __m512 neg_zero = _mm512_set1_ps(-0.0f);
-        v = _mm512_mask_mul_ps(v, 0x6666, v, _mm512_permute_ps(s, 0x55));
-        u = _mm512_mask_sub_ps(u, 0x4444, neg_zero, u);
-        __m512 x = _mm512_fmsub_ps(v, cz, _mm512_mul_ps(sz, u));
-        __m512 y = _mm512_fmadd_ps(v, sz, _mm512_mul_ps(cz, u));
-        __m512 scaled = _mm512_mul_ps(v, scale);
-        x = _mm512_mask_mul_ps(_mm512_mul_ps(x, scale), 0x1111, scaled, cz);
-        y = _mm512_mask_mul_ps(_mm512_mul_ps(y, scale), 0x1111, scaled, sz);
-        z = _mm512_mul_ps(_mm512_mask_sub_ps(z, 0x1111, neg_zero, z), scale);
-        z = _mm512_mask_mul_ps(z, 0x6666, z, _mm512_permute_ps(r, 0x55));
-        x = _mm512_mask_mov_ps(x, 0x8888, _mm512_permute_ps(t, 0x00));
-        y = _mm512_mask_mov_ps(y, 0x8888, _mm512_permute_ps(t, 0x55));
-        z = _mm512_mask_mov_ps(z, 0x8888, _mm512_permute_ps(t, 0xaa));
+        unsigned start = slots[i] * 3;
+        MslLocalGroup local =
+            msl_local_group(a, b, c, d, sine, cosine, start, false);
+        __m512 x = local.x, y = local.y, z = local.z;
 
         // The common case is a chain. Keep its latest matrix in a register
         // across group boundaries, loading the parent only at a branch.
@@ -1163,28 +1226,67 @@ msl_pose_euler_groups(HSD_JObj* const* joints, const uint16_t* slots,
     return i;
 }
 
-// The binding already orders the collision ancestry. When the
-// whole path is dirty and every descendant has unit scale, skip
-// reassembling a subset and allocating individual angle slots.
+// The compiler sees constant group sizes and constant parents. The scratch
+// matrices become registers across consecutive links and limb branches.
+static inline __attribute__((always_inline)) void
+msl_emit_pose(HSD_JObj* root, float* sine, float* cosine, const u8* parent,
+              unsigned n)
+{
+    __m512 world[MSL_FIGHTER_POSE_ECB_JOINT_CAPACITY];
+    world[0] = _mm512_maskz_loadu_ps(0xfff, root->mtx);
+#pragma GCC unroll 8
+    for (unsigned i = 0; i < n; i += 4) {
+        HSD_JObj* a = root + i + 1;
+        HSD_JObj* b = i + 2 <= n ? a + 1 : a;
+        HSD_JObj* c = i + 3 <= n ? b + 1 : b;
+        HSD_JObj* d = i + 4 <= n ? c + 1 : c;
+        MslLocalGroup group =
+            msl_local_group(a, b, c, d, sine, cosine, 3 * i, true);
+#define MSL_LINK(k)                                                            \
+    do {                                                                       \
+        unsigned j = i + k;                                                    \
+        if (j < n) {                                                           \
+            world[j + 1] = msl_pose_concat(                                    \
+                world[parent[j]], _mm512_extractf32x4_ps(group.x, k),          \
+                _mm512_extractf32x4_ps(group.y, k),                            \
+                _mm512_extractf32x4_ps(group.z, k));                           \
+            _mm512_mask_storeu_ps(root[j + 1].mtx, 0xfff, world[j + 1]);       \
+            root[j + 1].flags &= ~JOBJ_MTX_DIRTY;                              \
+        }                                                                      \
+    } while (0)
+        MSL_LINK(0);
+        MSL_LINK(1);
+        MSL_LINK(2);
+        MSL_LINK(3);
+#undef MSL_LINK
+    }
+}
+#define MSL_RIG_COMPILE(id, ...)                                               \
+    static __attribute__((noinline)) void msl_rig_##id(                        \
+        HSD_JObj* root, float* sine, float* cosine)                            \
+    {                                                                          \
+        msl_emit_pose(root, sine, cosine, msl_parents_##id,                    \
+                      sizeof(msl_parents_##id));                               \
+    }
+MSL_RIG_PROGRAMS(MSL_RIG_COMPILE)
+#undef MSL_RIG_COMPILE
+
 static bool msl_rig_origins(MslFighterPose* p, unsigned bind, const float* v)
 {
     unsigned n = p->ecb[bind].width;
     if (!n)
         return false;
-    const int32_t* link = p->ecb[bind].link;
-    HSD_JObj* root = (HSD_JObj*)((uintptr_t)p->joints + link[0]);
+    HSD_JObj* root = (HSD_JObj*)((uintptr_t)p->joints + p->ecb[bind].first);
     if (!HSD_JObjMtxIsDirty(root) || root->scl ||
         !(root->flags & JOBJ_CLASSICAL_SCALE))
         return false;
     enum { capacity = MSL_FIGHTER_POSE_ECB_JOINT_CAPACITY };
     _Static_assert(capacity % 4 == 0, "full groups of four");
-    HSD_JObj* joints[capacity];
     float angles[3 * capacity], sine[3 * capacity], cosine[3 * capacity];
     unsigned bad = 0;
     __m128 scale = _mm_set1_ps(1);
     for (unsigned i = 0; i < n; i++) {
-        HSD_JObj* j = (HSD_JObj*)((uintptr_t)p->joints + link[i + 1]);
-        joints[i] = j;
+        HSD_JObj* j = root + i + 1;
         unsigned check = JOBJ_CLASSICAL_SCALE | JOBJ_MTX_DIRTY |
                          JOBJ_USE_QUATERNION | JOBJ_USER_DEF_MTX;
         unsigned f = j->flags;
@@ -1196,20 +1298,24 @@ static bool msl_rig_origins(MslFighterPose* p, unsigned bind, const float* v)
         bad |= 7 &
                _mm_movemask_ps(_mm_cmpneq_ps(_mm_loadu_ps(&j->scale.x), scale));
         const float* source = u ? v + (u - 1) : &j->rotate.x;
-        memcpy(angles + 3 * i, source, sizeof(Vec3));
+        _mm_storeu_ps(angles + 3 * i, _mm_loadu_ps(source));
     }
     if (bad)
         return false;
     HSD_JObjSetupMatrixSub(root);
-    // Repeat the final leaf in unused lanes. All lanes read the same
-    // parent before clearing their own dirty bit.
+    // Pad the final four-lane input. The last group only commits live
+    // joints. The root occupies one slot, leaving room for the extra
+    // float in the final load of the loop above.
     for (unsigned k = n; k % 4; k++) {
-        joints[k] = joints[n - 1];
         memcpy(angles + 3 * k, angles + 3 * (n - 1), sizeof(Vec3));
     }
-    n = (n + 3) & ~3u;
-    msl_sincosf_many(angles, sine, cosine, 3 * n);
-    msl_pose_euler_groups(joints, NULL, sine, cosine, n, true);
+    msl_sincosf_many(angles, sine, cosine, 3 * ((n + 3) & ~3u));
+    switch (p->ecb[bind].program) {
+#define MSL_RIG_RUN(id, ...) case id: msl_rig_##id(root, sine, cosine); break;
+        MSL_RIG_PROGRAMS(MSL_RIG_RUN)
+#undef MSL_RIG_RUN
+    default: return false;
+    }
     return true;
 }
 #endif
@@ -1279,7 +1385,7 @@ void msl_fighter_pose_transform_origins(HSD_JObj* const joints[6],
     while (i < dirty_count && trig_slot[i] == UINT16_MAX)
         HSD_JObjSetupMatrixSub(dirty[i++]);
     i += msl_pose_euler_groups(dirty + i, trig_slot + i, sin_values,
-                               cos_values, dirty_count - i, false);
+                               cos_values, dirty_count - i);
 #endif
     for (; i < dirty_count; ++i) {
         uint16_t slot = trig_slot[i];
@@ -1851,6 +1957,30 @@ static inline void msl_body_copy(HSD_JObj* src, HSD_JObj* dst)
                  (src->flags & JOBJ_USE_QUATERNION) | JOBJ_MTX_DIRTY;
 }
 
+
+#ifdef __AVX512F__
+// The first 64 bytes hold flags, rotation, scale and translation.
+// Expand only the channels present in the motion. Each update clears
+// the rotation reference since the value is now in the joint record.
+static inline void msl_sample_rig(HSD_JObj* root, const MslRigLane* lane,
+                                  unsigned n, const float* samples,
+                                  unsigned row)
+{
+    _Static_assert(offsetof(HSD_JObj, flags) == 16, "rig controls");
+    for (unsigned i = 0; i < n; i++) {
+        HSD_JObj* j = root + i;
+        unsigned off = lane[i].offset;
+        unsigned fields = lane[i].fields;
+        unsigned at = (off & 0x7fffffff) + (off >> 31 ? 0 : row);
+        __m512 local = _mm512_maskz_expandloadu_ps(fields, samples + at);
+        unsigned flags = (j->flags & ~JOBJ_USE_QUATERNION) | JOBJ_MTX_DIRTY;
+        __m512 values = _mm512_mask_mov_ps(
+            local, 0x10, _mm512_castsi512_ps(_mm512_set1_epi32(flags)));
+        _mm512_mask_storeu_ps((float*)j, fields | 0x30, values);
+    }
+}
+#endif
+
 static inline __attribute__((always_inline)) bool
 msl_body_step(MslFighterPoseJoint* r, bool blend, Fighter* target)
 {
@@ -1879,8 +2009,35 @@ msl_body_step(MslFighterPoseJoint* r, bool blend, Fighter* target)
         MslFighterPose* pose = active_pose();
         unsigned base = r - pose->joints;
         MslPoseTopology* t = msl_topology(pose) + base;
+#ifdef __AVX512F__
+        unsigned width = 0, binding = 0;
+        if (!blend && r->tree_count > 2) {
+            while (binding < pose->ecb_count) {
+                if (pose->ecb[binding].width &&
+                    pose->ecb[binding].joints[0] == base) {
+                    width = pose->ecb[binding].width + 1;
+                    break;
+                }
+                binding++;
+            }
+            s[2].width = width;
+            s[2].rig = binding;
+        }
+#endif
         for (unsigned i = 0; i < r->tree_count; i++) {
             MslBodySlot* k = s + i;
+#ifdef __AVX512F__
+            if (width && (unsigned)k->delta < width * sizeof(HSD_JObj)) {
+                HSD_JObj* j = msl_body_joint(r, k);
+                if (j->msl_local)
+                    msl_pose_resolve(j);
+                MslRigLane* lane =
+                    pose->ecb[binding].local + (k->delta / sizeof(HSD_JObj));
+                lane->offset = k->mask ? k->offset : 0x80000000u;
+                lane->fields = k->mask << 6;
+                continue;
+            }
+#endif
             if (blend || (t[i].parent & 0x8000) || (k->mask && k->mask != 7)) {
                 s[s->count++].requested = i;
             } else {
@@ -1894,6 +2051,11 @@ msl_body_step(MslFighterPoseJoint* r, bool blend, Fighter* target)
     }
     unsigned stride = s[1].stride;
     unsigned row = tick * stride;
+#ifdef __AVX512F__
+    if (!blend && r->tree_count > 2 && s[2].width)
+        msl_sample_rig(r->joint, active_pose()->ecb[s[2].rig].local, s[2].width,
+                       p->values, row);
+#endif
     for (unsigned i = 0; i < s->count; i++) {
         const MslBodySlot* op = s + (blend ? i : s[i].requested);
         HSD_JObj* j = msl_body_joint(r, op);

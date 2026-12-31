@@ -7,7 +7,7 @@ The admitted set is the union of:
   - the character's own data-driven bones from its Pl<Xx>.dat ftData:
     hurtbox owners (x30), dynamics chains (x2C), model-desc anchors
     (x8->x10..x14: anim root, and throw/item attach bones), the x34 shield
-    bone, and the x54 effect-anchor cycle;
+    bone, six x44 collision samples, and the x54 effect-anchor cycle;
   - the hitbox and wind emitter bones used by the fighter's subaction scripts;
   - every skeleton ancestor of the above (the compact loader requires an
     ancestor-closed keep set; see msl_core_HSD_JObjLoadJointFiltered).
@@ -17,6 +17,7 @@ this formula reproduces bit-exactly; run with `luigi` to re-verify before
 trusting output for a new character.
 
 Usage: python3 tools/build/derive_gameplay_parts_mask.py luigi mario drmario
+       python3 tools/build/derive_gameplay_parts_mask.py --rigs
 """
 import struct
 import sys
@@ -282,7 +283,7 @@ def ecb_parts(path, root_name):
         return set()
     table = u32(data, ft + 0x44)
     parts = set()
-    for i in range(5):
+    for i in range(6):
         part = (data[table + 2 * i] << 8) | data[table + 2 * i + 1]
         if part != FTPART_INVALID and part != 0xFFFF:
             parts.add(part)
@@ -380,6 +381,31 @@ def derive(name, common, canon):
     return sorted(mask), parts_num
 
 
+def emit_rigs(common):
+    """Calculate the distinct parent lists for the collision transforms."""
+    programs = {}
+    for kind, prefix, root in sorted(CHARACTERS.values()):
+        _, _, count = common.parts_table(kind)
+        excluded = common.exclusions(kind)
+        parts = [p for p in range(count) if p not in excluded]
+        order, parents = skeleton(f'data/raw/Pl{prefix}Nr.dat')
+        assert len(parts) == len(order)
+        retained = set()
+        for p in ecb_parts(f'data/raw/Pl{prefix}.dat', root):
+            i = parts.index(p)
+            while i >= 0:
+                retained.add(i)
+                i = parents[i]
+        rank = {node: i for i, node in enumerate(sorted(retained))}
+        assert rank[0] == 0
+        topology = tuple(rank[parents[i]] for i in rank if i)
+        programs.setdefault(topology, len(programs) + 1)
+    rows = ['#define MSL_RIG_PROGRAMS(X)']
+    for topology, number in programs.items():
+        rows.append(f'    X({number}, {", ".join(map(str, topology))})')
+    print(' \\\n'.join(rows))
+
+
 def emit_row(name, mask):
     kind_enum = 'FTKIND_' + ('DRMARIO' if name == 'drmario' else name.upper())
     parts = [f'[{p}] = 1,' for p in mask]
@@ -392,6 +418,9 @@ def emit_row(name, mask):
 def main():
     names = sys.argv[1:] or ['luigi']
     common = CommonData()
+    if names == ['--rigs']:
+        emit_rigs(common)
+        return
     lj2p, _, _ = common.parts_table(CHARACTERS['luigi'][0])
     canon = {lj2p[j] for j in LUIGI_AUDITED if lj2p[j] != FTPART_INVALID}
     lg, _ = derive('luigi', common, canon)
