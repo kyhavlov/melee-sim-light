@@ -6,7 +6,8 @@
 /refs/**
 !/refs/README.md
 
-# Replay corpora are LFS-managed only under validation.
+# Local suite manifests and inputs stay outside the validation corpus.
+/replays/local/
 replays/*.slp
 replays/**/*.slp
 replays/*.slpz
