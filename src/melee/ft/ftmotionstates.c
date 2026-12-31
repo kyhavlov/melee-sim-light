@@ -147,6 +147,22 @@
     ftCo_##name##_Phys, ftCo_##name##_Coll, ftCamera_UpdateCameraBox
 #endif
 
+// A movement record also owns the completion rule and, for airborne
+// states, the ordered interrupt checks. LandingAir has no interrupt.
+#ifdef MSL_CORE_HOSTED
+#define MSL_MOVE(name, time, drive, contact)                                  \
+    NULL, ftCo_##name##_IASA, MSL_TRAVEL(name, drive, contact),               \
+        MSL_TIME_##time, MSL_CONTROL_CALLBACK
+#define MSL_ACTION(name, input, time, control, drive, contact)                 \
+    NULL, NULL, MSL_TRAVEL(name, drive, contact), MSL_TIME_##time,            \
+        MSL_CONTROL_##control
+#else
+#define MSL_MOVE(name, time, drive, contact)                                  \
+    ftCo_##name##_Anim, ftCo_##name##_IASA, MSL_TRAVEL(name, drive, contact)
+#define MSL_ACTION(name, input, time, control, drive, contact)                 \
+    ftCo_##name##_Anim, ftCo_##input##_IASA, MSL_TRAVEL(name, drive, contact)
+#endif
+
 MotionState ftData_MotionStateList[ftCo_MS_Count] = {
     {
         // ftCo_MS_DeadDown = 0
@@ -307,36 +323,28 @@ MotionState ftData_MotionStateList[ftCo_MS_Count] = {
         ftCo_SM_Wait1_0,
         Ft_MF_None,
         (FtMoveId_Default << 24) | (1 << 22) | (1 << 23),
-        ftCo_Wait_Anim,
-        ftCo_Wait_IASA,
-        MSL_TRAVEL(Wait, REST, EDGE),
+        MSL_MOVE(Wait, WAIT, REST, EDGE),
     },
     {
         // ftCo_MS_WalkSlow = 15
         ftCo_SM_WalkSlow,
         ftCo_MF_Walk,
         (FtMoveId_Default << 24) | (1 << 22) | (1 << 23),
-        ftCo_Walk_Anim,
-        ftCo_Walk_IASA,
-        MSL_TRAVEL(Walk, WALK, EDGE),
+        MSL_MOVE(Walk, WALK, WALK, EDGE),
     },
     {
         // ftCo_MS_WalkMiddle = 16
         ftCo_SM_WalkMiddle,
         ftCo_MF_Walk,
         (FtMoveId_Default << 24) | (1 << 22) | (1 << 23),
-        ftCo_Walk_Anim,
-        ftCo_Walk_IASA,
-        MSL_TRAVEL(Walk, WALK, EDGE),
+        MSL_MOVE(Walk, WALK, WALK, EDGE),
     },
     {
         // ftCo_MS_WalkFast = 17
         ftCo_SM_WalkFast,
         ftCo_MF_Walk,
         (FtMoveId_Default << 24) | (1 << 22) | (1 << 23),
-        ftCo_Walk_Anim,
-        ftCo_Walk_IASA,
-        MSL_TRAVEL(Walk, WALK, EDGE),
+        MSL_MOVE(Walk, WALK, WALK, EDGE),
     },
     {
         // ftCo_MS_Turn = 18
@@ -363,9 +371,7 @@ MotionState ftData_MotionStateList[ftCo_MS_Count] = {
         ftCo_SM_Dash,
         ftCo_MF_Dash,
         (FtMoveId_Default << 24) | (1 << 22) | (1 << 23),
-        ftCo_Dash_Anim,
-        ftCo_Dash_IASA,
-        MSL_TRAVEL(Dash, DASH, RUN),
+        MSL_MOVE(Dash, IDLE, DASH, RUN),
     },
     {
         // ftCo_MS_Run = 21
@@ -410,92 +416,70 @@ MotionState ftData_MotionStateList[ftCo_MS_Count] = {
         ftCo_SM_JumpF,
         ftCo_MF_Jump,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_Jump_Anim,
-        ftCo_Jump_IASA,
-        MSL_TRAVEL(Jump, JUMP, JUMP),
+        MSL_ACTION(Jump, Jump, JUMP, JUMP, JUMP, JUMP),
     },
     {
         // ftCo_MS_JumpB = 26
         ftCo_SM_JumpB,
         ftCo_MF_Jump,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_Jump_Anim,
-        ftCo_Jump_IASA,
-        MSL_TRAVEL(Jump, JUMP, JUMP),
+        MSL_ACTION(Jump, Jump, JUMP, JUMP, JUMP, JUMP),
     },
     {
         // ftCo_MS_JumpAerialF = 27
         ftCo_SM_JumpAerialF,
         ftCo_MF_JumpAir,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_JumpAerial_Anim,
-        ftCo_JumpAerial_IASA,
-        MSL_TRAVEL(JumpAerial, AIR, JUMP),
+        MSL_ACTION(JumpAerial, JumpAerial, DOUBLE, DOUBLE, AIR, JUMP),
     },
     {
         // ftCo_MS_JumpAerialB = 28
         ftCo_SM_JumpAerialB,
         ftCo_MF_JumpAir,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_JumpAerial_Anim,
-        ftCo_JumpAerial_IASA,
-        MSL_TRAVEL(JumpAerial, AIR, JUMP),
+        MSL_ACTION(JumpAerial, JumpAerial, DOUBLE, DOUBLE, AIR, JUMP),
     },
     {
         // ftCo_MS_Fall = 29
         ftCo_SM_Fall,
         Ft_MF_None,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_Fall_Anim,
-        ftCo_Fall_IASA,
-        MSL_TRAVEL(Fall, AIR, FALL),
+        MSL_ACTION(Fall, Fall, FALL, FALL, AIR, FALL),
     },
     {
         // ftCo_MS_FallF = 30
         ftCo_SM_None,
         Ft_MF_None,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_Fall_Anim,
-        ftCo_Fall_IASA,
-        MSL_TRAVEL(Fall, AIR, FALL),
+        MSL_ACTION(Fall, Fall, FALL, FALL, AIR, FALL),
     },
     {
         // ftCo_MS_FallB = 31
         ftCo_SM_None,
         Ft_MF_None,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_Fall_Anim,
-        ftCo_Fall_IASA,
-        MSL_TRAVEL(Fall, AIR, FALL),
+        MSL_ACTION(Fall, Fall, FALL, FALL, AIR, FALL),
     },
     {
         // ftCo_MS_FallAerial = 32
         ftCo_SM_FallAerial,
         Ft_MF_None,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_FallAerial_Anim,
-        ftCo_FallAerial_IASA,
-        ftCo_FallAerial_Phys,
-        ftCo_FallAerial_Coll,
-        ftCamera_UpdateCameraBox,
+        MSL_ACTION(FallAerial, FallAerial, DRIFT, FALL, AIR, FALL),
     },
     {
         // ftCo_MS_FallAerialF = 33
         ftCo_SM_FallAerialF,
         Ft_MF_None,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_Fall_Anim,
-        ftCo_FallAerial_IASA,
-        MSL_TRAVEL(Fall, AIR, FALL),
+        MSL_ACTION(Fall, FallAerial, FALL, FALL, AIR, FALL),
     },
     {
         // ftCo_MS_FallAerialB = 34
         ftCo_SM_FallAerialB,
         Ft_MF_None,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_Fall_Anim,
-        ftCo_FallAerial_IASA,
-        MSL_TRAVEL(Fall, AIR, FALL),
+        MSL_ACTION(Fall, FallAerial, FALL, FALL, AIR, FALL),
     },
     {
         // ftCo_MS_FallSpecial = 35
@@ -555,36 +539,28 @@ MotionState ftData_MotionStateList[ftCo_MS_Count] = {
         ftCo_SM_SquatWait,
         ftCo_MF_Squat,
         (FtMoveId_Default << 24) | (1 << 22),
-        ftCo_SquatWait_Anim,
-        ftCo_SquatWait_IASA,
-        MSL_TRAVEL(SquatWait, REST, FOOT),
+        MSL_MOVE(SquatWait, SQUAT, REST, FOOT),
     },
     {
         // ftCo_MS_SquatRv = 41
         ftCo_SM_SquatRv,
         ftCo_MF_Squat,
         (FtMoveId_Default << 24) | (1 << 23),
-        ftCo_SquatRv_Anim,
-        ftCo_SquatRv_IASA,
-        MSL_TRAVEL(SquatRv, BRAKE, FOOT),
+        MSL_MOVE(SquatRv, IDLE, BRAKE, FOOT),
     },
     {
         // ftCo_MS_Landing = 42
         ftCo_SM_Landing,
         Ft_MF_None,
         (FtMoveId_Default << 24) | (1 << 22),
-        ftCo_Landing_Anim,
-        ftCo_Landing_IASA,
-        MSL_TRAVEL(Landing, BRAKE, EDGE),
+        MSL_MOVE(Landing, IDLE, BRAKE, EDGE),
     },
     {
         // ftCo_MS_LandingFallSpecial = 43
         ftCo_SM_LandingFallSpecial,
         Ft_MF_None,
         (FtMoveId_Default << 24) | (1 << 22),
-        ftCo_Landing_Anim,
-        ftCo_Landing_IASA,
-        MSL_TRAVEL(Landing, BRAKE, EDGE),
+        MSL_MOVE(Landing, IDLE, BRAKE, EDGE),
     },
     {
         // ftCo_MS_Attack11 = 44
@@ -668,54 +644,42 @@ MotionState ftData_MotionStateList[ftCo_MS_Count] = {
         ftCo_SM_AttackS3Hi,
         ftCo_MF_AttackS3,
         (FtMoveId_AttackS3 << 24) | (1 << 23),
-        ftCo_AttackS3_Anim,
-        ftCo_AttackS3_IASA,
-        MSL_TRAVEL(AttackS3, BRAKE, SLIDE),
+        MSL_MOVE(AttackS3, IDLE, BRAKE, SLIDE),
     },
     {
         // ftCo_MS_AttackS3HiS = 52
         ftCo_SM_AttackS3HiS,
         ftCo_MF_AttackS3,
         (FtMoveId_AttackS3 << 24) | (1 << 23),
-        ftCo_AttackS3_Anim,
-        ftCo_AttackS3_IASA,
-        MSL_TRAVEL(AttackS3, BRAKE, SLIDE),
+        MSL_MOVE(AttackS3, IDLE, BRAKE, SLIDE),
     },
     {
         // ftCo_MS_AttackS3S = 53
         ftCo_SM_AttackS3,
         ftCo_MF_AttackS3,
         (FtMoveId_AttackS3 << 24) | (1 << 23),
-        ftCo_AttackS3_Anim,
-        ftCo_AttackS3_IASA,
-        MSL_TRAVEL(AttackS3, BRAKE, SLIDE),
+        MSL_MOVE(AttackS3, IDLE, BRAKE, SLIDE),
     },
     {
         // ftCo_MS_AttackS3LwS = 54
         ftCo_SM_AttackS3LwS,
         ftCo_MF_AttackS3,
         (FtMoveId_AttackS3 << 24) | (1 << 23),
-        ftCo_AttackS3_Anim,
-        ftCo_AttackS3_IASA,
-        MSL_TRAVEL(AttackS3, BRAKE, SLIDE),
+        MSL_MOVE(AttackS3, IDLE, BRAKE, SLIDE),
     },
     {
         // ftCo_MS_AttackS3Lw = 55
         ftCo_SM_AttackS3Lw,
         ftCo_MF_AttackS3,
         (FtMoveId_AttackS3 << 24) | (1 << 23),
-        ftCo_AttackS3_Anim,
-        ftCo_AttackS3_IASA,
-        MSL_TRAVEL(AttackS3, BRAKE, SLIDE),
+        MSL_MOVE(AttackS3, IDLE, BRAKE, SLIDE),
     },
     {
         // ftCo_MS_AttackHi3 = 56
         ftCo_SM_AttackHi3,
         ftCo_MF_AttackHi3,
         (FtMoveId_AttackHi3 << 24) | (1 << 23),
-        ftCo_AttackHi3_Anim,
-        ftCo_AttackHi3_IASA,
-        MSL_TRAVEL(AttackHi3, BRAKE, SLIDE),
+        MSL_MOVE(AttackHi3, IDLE, BRAKE, SLIDE),
     },
     {
         // ftCo_MS_AttackLw3 = 57
@@ -786,108 +750,84 @@ MotionState ftData_MotionStateList[ftCo_MS_Count] = {
         ftCo_SM_AttackHi4,
         ftCo_MF_AttackHi4,
         (FtMoveId_AttackHi4 << 24) | (1 << 23),
-        ftCo_AttackHi4_Anim,
-        ftCo_AttackHi4_IASA,
-        MSL_TRAVEL(AttackHi4, BRAKE, SLIDE),
+        MSL_MOVE(AttackHi4, IDLE, BRAKE, SLIDE),
     },
     {
         // ftCo_MS_AttackLw4 = 64
         ftCo_SM_AttackLw4,
         ftCo_MF_AttackLw4,
         (FtMoveId_AttackLw4 << 24) | (1 << 23),
-        ftCo_AttackLw4_Anim,
-        ftCo_AttackLw4_IASA,
-        MSL_TRAVEL(AttackLw4, BRAKE, SLIDE),
+        MSL_MOVE(AttackLw4, IDLE, BRAKE, SLIDE),
     },
     {
         // ftCo_MS_AttackAirN = 65
         ftCo_SM_AttackAirN,
         ftCo_MF_AttackAirN,
         (FtMoveId_AttackAirN << 24) | (1 << 23),
-        ftCo_AttackAir_Anim,
-        ftCo_AttackAirN_IASA,
-        MSL_TRAVEL(AttackAir, AIR, ATTACK),
+        MSL_ACTION(AttackAir, AttackAirN, STRIKE, STRIKE, AIR, ATTACK),
     },
     {
         // ftCo_MS_AttackAirF = 66
         ftCo_SM_AttackAirF,
         ftCo_MF_AttackAirF,
         (FtMoveId_AttackAirF << 24) | (1 << 23),
-        ftCo_AttackAir_Anim,
-        ftCo_AttackAirF_IASA,
-        MSL_TRAVEL(AttackAir, AIR, ATTACK),
+        MSL_ACTION(AttackAir, AttackAirF, STRIKE, STRIKE, AIR, ATTACK),
     },
     {
         // ftCo_MS_AttackAirB = 67
         ftCo_SM_AttackAirB,
         ftCo_MF_AttackAirB,
         (FtMoveId_AttackAirB << 24) | (1 << 23),
-        ftCo_AttackAir_Anim,
-        ftCo_AttackAirB_IASA,
-        MSL_TRAVEL(AttackAir, AIR, ATTACK),
+        MSL_ACTION(AttackAir, AttackAirB, STRIKE, STRIKE, AIR, ATTACK),
     },
     {
         // ftCo_MS_AttackAirHi = 68
         ftCo_SM_AttackAirHi,
         ftCo_MF_AttackAirHi,
         (FtMoveId_AttackAirHi << 24) | (1 << 23),
-        ftCo_AttackAir_Anim,
-        ftCo_AttackAirHi_IASA,
-        MSL_TRAVEL(AttackAir, AIR, ATTACK),
+        MSL_ACTION(AttackAir, AttackAirHi, STRIKE, STRIKE, AIR, ATTACK),
     },
     {
         // ftCo_MS_AttackAirLw = 69
         ftCo_SM_AttackAirLw,
         ftCo_MF_AttackAirLw,
         (FtMoveId_AttackAirLw << 24) | (1 << 23),
-        ftCo_AttackAir_Anim,
-        ftCo_AttackAirLw_IASA,
-        MSL_TRAVEL(AttackAir, AIR, ATTACK),
+        MSL_ACTION(AttackAir, AttackAirLw, STRIKE, STRIKE, AIR, ATTACK),
     },
     {
         // ftCo_MS_LandingAirN = 70
         ftCo_SM_LandingAirN,
         ftCo_MF_LandingAirN,
         (FtMoveId_AttackAirN << 24) | ftCo_MF_Rebirth,
-        ftCo_LandingAir_Anim,
-        ftCo_LandingAir_IASA,
-        MSL_TRAVEL(LandingAir, BRAKE, EDGE),
+        MSL_ACTION(LandingAir, LandingAir, IDLE, CALLBACK, BRAKE, EDGE),
     },
     {
         // ftCo_MS_LandingAirF = 71
         ftCo_SM_LandingAirF,
         ftCo_MF_LandingAirF,
         (FtMoveId_AttackAirF << 24) | ftCo_MF_Rebirth,
-        ftCo_LandingAir_Anim,
-        ftCo_LandingAir_IASA,
-        MSL_TRAVEL(LandingAir, BRAKE, EDGE),
+        MSL_ACTION(LandingAir, LandingAir, IDLE, CALLBACK, BRAKE, EDGE),
     },
     {
         // ftCo_MS_LandingAirB = 72
         ftCo_SM_LandingAirB,
         ftCo_MF_LandingAirB,
         (FtMoveId_AttackAirB << 24) | ftCo_MF_Rebirth,
-        ftCo_LandingAir_Anim,
-        ftCo_LandingAir_IASA,
-        MSL_TRAVEL(LandingAir, BRAKE, EDGE),
+        MSL_ACTION(LandingAir, LandingAir, IDLE, CALLBACK, BRAKE, EDGE),
     },
     {
         // ftCo_MS_LandingAirHi = 73
         ftCo_SM_LandingAirHi,
         ftCo_MF_LandingAirHi,
         (FtMoveId_AttackAirHi << 24) | ftCo_MF_Rebirth,
-        ftCo_LandingAir_Anim,
-        ftCo_LandingAir_IASA,
-        MSL_TRAVEL(LandingAir, BRAKE, EDGE),
+        MSL_ACTION(LandingAir, LandingAir, IDLE, CALLBACK, BRAKE, EDGE),
     },
     {
         // ftCo_MS_LandingAirLw = 74
         ftCo_SM_LandingAirLw,
         ftCo_MF_LandingAirLw,
         (FtMoveId_AttackAirLw << 24) | ftCo_MF_Rebirth,
-        ftCo_LandingAir_Anim,
-        ftCo_LandingAir_IASA,
-        MSL_TRAVEL(LandingAir, BRAKE, EDGE),
+        MSL_ACTION(LandingAir, LandingAir, IDLE, CALLBACK, BRAKE, EDGE),
     },
     {
         // ftCo_MS_DamageHi1 = 75
@@ -2258,9 +2198,7 @@ MotionState ftData_MotionStateList[ftCo_MS_Count] = {
         ftCo_SM_Passive,
         ftCo_MF_Passive,
         FtMoveId_Default << 24,
-        ftCo_Passive_Anim,
-        ftCo_Passive_IASA,
-        MSL_TRAVEL(Passive, BRAKE, FOOT),
+        MSL_MOVE(Passive, IDLE, BRAKE, FOOT),
     },
     {
         // ftCo_MS_PassiveStandF = 200

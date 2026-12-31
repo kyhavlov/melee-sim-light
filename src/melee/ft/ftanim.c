@@ -388,6 +388,39 @@ static inline bool msl_advance_body(Fighter* fp, HSD_JObj* root, bool blend)
     return msl_pose_tick_body(root, blend);
 }
 
+static inline void msl_frame_time(Fighter* fp, Fighter_GObj* gobj)
+{
+    if (Fighter_AnimFlag(fp, 2)) {
+        if (ftAnim_8006F3DC(gobj) < fp->cur_anim_frame) {
+            fp->x898_unk += fp->cur_anim_frame + fp->frame_speed_mul;
+        }
+    }
+
+    fp->cur_anim_frame = ftAnim_8006F3DC(gobj);
+}
+#if defined(MSL_NATIVE_POSE) && defined(__AVX512F__)
+bool msl_enter_pose(Fighter* fp, Fighter_GObj* gobj)
+{
+    if (fp->kind == FTKIND_KIRBY || fp->kind != Fighter_AnimSourceKind(fp))
+        return false;
+    HSD_JObj* root = GET_JOBJ(gobj);
+    HSD_JObj* trans = NULL;
+    if (Fighter_AnimFlag(fp, 0)) {
+        if (Fighter_AnimFlag(fp, 5) || fp->x2221_b2)
+            return false;
+        trans = fp->parts[ftParts_GetBoneIndex(fp, FtPart_TransN)].joint;
+        if (!trans || trans->parent != root)
+            return false;
+    }
+    if (!msl_open_action(fp, root))
+        return false;
+    if (trans)
+        msl_extract_translation(fp, trans);
+    msl_frame_time(fp, gobj);
+    return true;
+}
+#endif
+
 void ftAnim_8006E9B4(Fighter_GObj* gobj)
 {
     Fighter* fp;
@@ -460,13 +493,7 @@ void ftAnim_8006E9B4(Fighter_GObj* gobj)
     }
 
 msl_done:
-    if (Fighter_AnimFlag(fp, 2)) {
-        if (ftAnim_8006F3DC(gobj) < fp->cur_anim_frame) {
-            fp->x898_unk += fp->cur_anim_frame + fp->frame_speed_mul;
-        }
-    }
-
-    fp->cur_anim_frame = ftAnim_8006F3DC(gobj);
+    msl_frame_time(fp, gobj);
 }
 
 /// Process animation?
@@ -513,8 +540,9 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
     bool body = false;
 #ifdef MSL_NATIVE_POSE
     if (fp->kind == Fighter_AnimSourceKind(fp) && fp->kind != FTKIND_KIRBY &&
-        msl_body_start(fp, anim_blend_frames ? anim_jobj : root_jobj, anim_start,
-                       anim_rate, Fighter_AnimFlag(fp, 1) != 0, true)) {
+        msl_body_start(fp, anim_blend_frames ? anim_jobj : root_jobj, fp->x590,
+                       anim_start, anim_rate, Fighter_AnimFlag(fp, 1) != 0,
+                       true)) {
         ftAnim_80070758(anim_blend_frames ? root_jobj : anim_jobj);
         fp->x8A4_animBlendFrames = anim_blend_frames;
         fp->x8A8_anim_frame = 0;
@@ -528,8 +556,9 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
 #ifdef MSL_NATIVE_POSE
         if (fp->kind == Fighter_AnimSourceKind(fp) &&
             fp->kind != FTKIND_KIRBY) {
-            body = msl_body_start(fp, root_jobj, anim_start, anim_rate,
-                                  Fighter_AnimFlag(fp, 1) != 0, false);
+            body =
+                msl_body_start(fp, root_jobj, fp->x590, anim_start, anim_rate,
+                               Fighter_AnimFlag(fp, 1) != 0, false);
             if (!body)
                 msl_pose_begin(fp, anim_start, anim_rate,
                                Fighter_AnimFlag(fp, 1) != 0);
@@ -549,8 +578,9 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
         ftAnim_8006FB88(fp, FtPart_TransN, fp->x108_costume_joint->child);
 #ifdef MSL_NATIVE_POSE
         if (fp->kind == Fighter_AnimSourceKind(fp) && fp->kind != FTKIND_KIRBY)
-            body = msl_body_start(fp, anim_jobj, anim_start, anim_rate,
-                                  Fighter_AnimFlag(fp, 1) != 0, false);
+            body =
+                msl_body_start(fp, anim_jobj, fp->x590, anim_start, anim_rate,
+                               Fighter_AnimFlag(fp, 1) != 0, false);
         if (!body)
 #endif
         {
@@ -584,9 +614,16 @@ void ftAnim_8006EDD0(Fighter* fp, int arg1, float arg8, float arg9)
     HSD_JObj* jobj = fp->x8AC_animSkeleton;
     ftAnim_80070758(jobj);
     ftAnim_8006FB88(fp, FtPart_TransN, fp->x108_costume_joint->child);
-    ftAnim_80070A10(fp, FtPart_TopN, ftData_80085E50(fp, arg1));
-    ftAnim_80070710(jobj, arg8);
+    FigaTree* tree = ftData_80085E50(fp, arg1);
     temp_ret = ftData_80085FD4(fp, arg1);
+#ifdef MSL_NATIVE_POSE
+    if (fp->kind != FTKIND_KIRBY && tree &&
+        msl_body_start(fp, jobj, tree, arg8, arg9,
+                       Fighter_WaitAnimFlag(temp_ret, 1) != 0, false))
+        return;
+#endif
+    ftAnim_80070A10(fp, FtPart_TopN, tree);
+    ftAnim_80070710(jobj, arg8);
     if (Fighter_WaitAnimFlag(temp_ret, 1)) {
         HSD_ForeachAnim(jobj, JOBJ_TYPE, 0xFB7F, HSD_AObjSetFlags, AOBJ_ARG_AU,
                         AOBJ_LOOP);
@@ -595,6 +632,25 @@ void ftAnim_8006EDD0(Fighter* fp, int arg1, float arg8, float arg9)
                     arg9);
 }
 
+// Fall advances the second clock once on a direction switch and again
+// when applying the current tilt. Keep both samples, even at full weight.
+void msl_fall_pose(Fighter* fp, float weight)
+{
+    HSD_JObj* root = fp->x8AC_animSkeleton;
+#ifdef MSL_NATIVE_POSE
+    if (msl_body_active(root) > 0 && msl_pose_tick_body(root, true)) {
+        if (msl_body_blend(fp, root, weight, 1.0f - weight))
+            return;
+    } else
+#endif
+    {
+        HSD_JObjAnimAll(root);
+    }
+    if (weight != 1.0f)
+        ftAnim_8006FE9C(fp, FtPart_TransN, weight, 1.0f - weight);
+    else
+        ftAnim_8006FF74(fp, FtPart_TransN);
+}
 void ftAnim_8006EED4(Fighter* fp, Fighter_Part arg1, FigaTree* arg2,
                      float frame, float speed)
 {

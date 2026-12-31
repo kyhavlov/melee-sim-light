@@ -64,14 +64,7 @@ typedef struct MslFighterPoseJoint {
     float rewind_frame;
     float end_frame;
     float framerate;
-#ifdef MSL_NATIVE_POSE
-    union {
-        uint16_t track_start;
-        uint16_t msl_source_parts; // Body clocks never own independent tracks.
-    };
-#else
     uint16_t track_start;
-#endif
     uint8_t track_count;
 #ifdef MSL_CORE_WASM
     uint8_t source_part_index;
@@ -108,11 +101,6 @@ _Static_assert(sizeof(MslFighterPoseJoint) ==
                "fighter pose joint must not grow per-Match state");
 #endif
 
-typedef struct MslRigLane {
-    uint32_t offset;
-    uint16_t fields;
-} MslRigLane;
-
 typedef struct MslFighterPose {
 #ifdef MSL_NATIVE_POSE
     struct MslPoseCommand* msl_stream;
@@ -121,7 +109,6 @@ typedef struct MslFighterPose {
     MslFighterPoseTrack* tracks;
     struct {
 #ifdef MSL_NATIVE_POSE
-        MslRigLane local[MSL_FIGHTER_POSE_ECB_JOINT_CAPACITY];
         int32_t first;
         uint8_t width, program;
 #endif
@@ -154,6 +141,10 @@ typedef struct MslFighterPoseProgram {
     uint16_t node_count;
     uint16_t sample_count;
 #ifdef MSL_NATIVE_POSE
+    // One-based fighter kind, number of retained joints, keyed joints.
+    uint8_t msl_rig_kind, msl_live, msl_tracks;
+    struct MslAimAxis* aim;
+    uint16_t axes;
     MslPoseLanding landing[2]; // Normal and L-cancelled rates.
 #endif
 } MslFighterPoseProgram;
@@ -188,6 +179,7 @@ typedef struct MslFighterPosePrograms {
 #ifdef MSL_NATIVE_POSE
     MslCurve* curves;
     MslEulerRun* euler;
+    struct MslBodySlot* motion;
     uint32_t* curve_offsets;
     size_t curve_count;
 #endif
@@ -212,8 +204,12 @@ void msl_fighter_pose_programs_deinit(MslFighterPosePrograms* programs);
 int msl_body_active(HSD_JObj*);
 bool msl_body_project(Fighter*, HSD_JObj*);
 bool msl_body_blend(Fighter*, HSD_JObj*, float, float);
-bool msl_body_start(Fighter*, HSD_JObj*, float start, float rate, bool loop,
-                    bool reuse);
+bool msl_seek_layer(Fighter*, FigaTree*, float);
+#ifdef __AVX512F__
+bool msl_open_action(Fighter*, HSD_JObj*);
+#endif
+bool msl_body_start(Fighter*, HSD_JObj*, FigaTree*, float start, float rate,
+                    bool loop, bool reuse);
 void msl_pose_begin(Fighter*, float start, float rate, bool loop);
 void msl_pose_attach(HSD_JObj*, FigaTree*, uint16_t id, uint16_t offset);
 void msl_pose_invalidate_body(HSD_JObj*);

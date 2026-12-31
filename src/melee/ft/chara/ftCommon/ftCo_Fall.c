@@ -96,14 +96,8 @@ void ftCo_800CC988(Fighter_GObj* gobj, f32 arg1)
 {
     Fighter* fp = GET_FIGHTER(gobj);
 
-    if (arg1) {
-        HSD_JObjAnimAll(fp->x8AC_animSkeleton);
-        if (arg1 != 1.0F) {
-            ftAnim_8006FE9C(fp, FtPart_TransN, arg1, 1.0F - arg1);
-        } else {
-            ftAnim_8006FF74(fp, FtPart_TransN);
-        }
-    }
+    if (arg1)
+        msl_fall_pose(fp, arg1);
 }
 
 void ftCo_Fall_Anim(Fighter_GObj* gobj)
@@ -190,12 +184,7 @@ void ftCo_Fall_Anim_Inner(Fighter_GObj* gobj, f32* mv_x4,
     *mv_x4 += p_ftCommonData->x448 * (var_f0 - *mv_x4);
     if (*mv_x4 && smid != fp->mv.co.fall.smid) {
         ftAnim_8006EDD0(fp, smid, fp->cur_anim_frame, 1.0F);
-        HSD_JObjAnimAll(fp->x8AC_animSkeleton);
-        if (*mv_x4 != 1.0F) {
-            ftAnim_8006FE9C(fp, FtPart_TransN, *mv_x4, 1.0F - *mv_x4);
-        } else {
-            ftAnim_8006FF74(fp, FtPart_TransN);
-        }
+        msl_fall_pose(fp, *mv_x4);
         fp->mv.co.fall.smid = smid;
     }
 }

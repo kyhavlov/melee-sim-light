@@ -726,14 +726,37 @@ static bool msl_rig_needs(HSD_Joint* joint, const u8* parts, u8* active,
     return required;
 }
 
+unsigned msl_rig_map(FighterKind kind, HSD_Joint* joint, u8* channel)
+{
+    u8 active[MAX_FT_PARTS] = {0}, part[MAX_FT_PARTS];
+    unsigned count = 0, next = 0, hot = 0, cold = 0;
+    const u8* keep = gameplay_part_masks[kind];
+    if (!keep[0] || !ftPartsTable[kind] ||
+        ftPartsTable[kind]->parts_num > MAX_FT_PARTS)
+        return 0;
+    for (int i = 0; i < ftPartsTable[kind]->parts_num; i++) {
+        if (!ftParts_8007506C(kind, i))
+            part[count++] = i;
+    }
+    msl_rig_needs(joint, part, active, &next, count, gFtDataList[kind]->x44);
+    if (next != count)
+        return 0;
+    for (unsigned i = 0; i < count; i++)
+        cold += active[i] && keep[part[i]];
+    for (unsigned i = 0; i < count; i++)
+        if (keep[part[i]])
+            channel[active[i] ? hot++ : cold++] = i;
+    return cold;
+}
+
 static void msl_rig_place(Fighter* fp, HSD_Joint* joint, const u8* parts,
-                          const u8* keep, unsigned count, bool interpolation)
+                          const u8* keep, unsigned count)
 {
     if (msl_core_memory_context()->sealed)
         return;
     u8 active[MAX_FT_PARTS] = { 0 };
     u8 rank[MAX_FT_PARTS];
-    if (!interpolation && fp->ft_data->x44) {
+    if (fp->ft_data->x44) {
         unsigned next = 0;
         msl_rig_needs(joint, parts, active, &next, count, fp->ft_data->x44);
         HSD_ASSERT(502, next == count);
@@ -793,8 +816,7 @@ static HSD_JObj* ftParts_HeadlessLoadCompact(Fighter* fp, HSD_Joint* joint,
     HSD_ASSERT(500, node_count > 0 && keep_by_node[0]);
     HSD_ASSERT(500, has_cold_node);
 #ifdef MSL_NATIVE_POSE
-    msl_rig_place(fp, joint, part_by_node, keep_by_node, node_count,
-                  interpolation);
+    msl_rig_place(fp, joint, part_by_node, keep_by_node, node_count);
 #endif
     root = msl_core_HSD_JObjLoadJointFiltered(
         joint, keep_by_node, node_count, jobj_by_node, depth_by_node);
@@ -833,6 +855,28 @@ static HSD_JObj* ftParts_HeadlessLoadCompact(Fighter* fp, HSD_Joint* joint,
                             depth_by_node[node]);
         }
     }
+#ifdef MSL_NATIVE_POSE
+    // Prove that the physical order used by the compiled motion matches
+    // this allocation. Pools can be fragmented when actors are replaced.
+    unsigned maximum = 0, placed = 0;
+    for (node = 0; node < node_count; ++node)
+        if (keep_by_node[node]) {
+            HSD_JObj* j = jobj_by_node[node];
+            size_t offset = (uintptr_t)j - (uintptr_t)root;
+            if (offset >= MAX_FT_PARTS * sizeof(*j) || offset % sizeof(*j)) {
+                placed = 0;
+                break;
+            }
+            if (offset / sizeof(*j) > maximum)
+                maximum = offset / sizeof(*j);
+            j->msl_part = part_by_node[node];
+            j->msl_rank = node;
+            j->msl_count = 0;
+            j->msl_width = 0;
+            placed++;
+        }
+    root->msl_count = placed == maximum + 1 ? placed : 0;
+#endif
     return root;
 }
 

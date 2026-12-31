@@ -13,10 +13,14 @@
 /* 06DF0C */ void ftAnim_8006DF0C(Fighter*);
 /* 06E054 */ void ftAnim_8006E054(Fighter*, HSD_JObj*, HSD_JObj*, HSD_JObj*);
 /* 06E7B8 */ void ftAnim_8006E7B8(Fighter*, Fighter_Part);
+#if defined(MSL_NATIVE_POSE) && defined(__AVX512F__)
+bool msl_enter_pose(Fighter*, Fighter_GObj*);
+#endif
 /* 06E9B4 */ void ftAnim_8006E9B4(Fighter_GObj*);
 /* 06EBA4 */ void ftAnim_8006EBA4(Fighter_GObj*);
 /* 06EBE8 */ void ftAnim_8006EBE8(HSD_GObj*, float anim_start, float anim_rate,
                                   float anim_blend_frames);
+void msl_fall_pose(Fighter*, float);
 /* 06EDD0 */ void ftAnim_8006EDD0(Fighter*, int, float, float);
 /* 06EED4 */ void ftAnim_8006EED4(Fighter*, Fighter_Part, FigaTree*, float,
                                   float);

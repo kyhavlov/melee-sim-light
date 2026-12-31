@@ -16,6 +16,7 @@
 #include "runtime/fighter_pose.h"
 #endif
 
+void msl_fighter_action(Fighter*);
 enum {
     FIGHTER_PARTS_ALLOC_COUNT = 0x8C0 / 0x10,
     FIGHTER_DOBJ_ALLOC_COUNT = 0x1F0 / 4,

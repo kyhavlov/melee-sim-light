@@ -34,6 +34,9 @@ struct Fighter_804D6540_x0_t;
 /* 07482C */ HSD_JObj* ftParts_8007482C(HSD_Joint*);
 #ifdef MSL_CORE_NATIVE
 const u8* ftParts_HeadlessGameplayMask(FighterKind kind);
+#ifdef MSL_NATIVE_POSE
+unsigned msl_rig_map(FighterKind kind, HSD_Joint* joint, u8* channel);
+#endif
 HSD_JObj* ftParts_HeadlessLoadMain(Fighter* fp, HSD_Joint* joint);
 HSD_JObj* ftParts_HeadlessLoadInterp(Fighter* fp, HSD_Joint* joint);
 #endif

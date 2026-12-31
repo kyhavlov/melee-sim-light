@@ -864,6 +864,25 @@ struct UnkCostumeList {
 };
 
 #ifdef MSL_CORE_HOSTED
+enum MslTimeline {
+    MSL_TIME_CALLBACK,
+    MSL_TIME_IDLE,
+    MSL_TIME_WAIT,
+    MSL_TIME_SQUAT,
+    MSL_TIME_WALK,
+    MSL_TIME_JUMP,
+    MSL_TIME_DOUBLE,
+    MSL_TIME_STRIKE,
+    MSL_TIME_FALL,
+    MSL_TIME_DRIFT
+};
+enum MslControl {
+    MSL_CONTROL_CALLBACK,
+    MSL_CONTROL_FALL,
+    MSL_CONTROL_JUMP,
+    MSL_CONTROL_DOUBLE,
+    MSL_CONTROL_STRIKE
+};
 enum MslDrive {
     MSL_DRIVE_NONE, MSL_DRIVE_AIR, MSL_DRIVE_JUMP, MSL_DRIVE_BRAKE,
     MSL_DRIVE_REST, MSL_DRIVE_DASH, MSL_DRIVE_RUN, MSL_DRIVE_WALK
@@ -905,7 +924,7 @@ struct MotionState {
     HSD_GObjEvent coll_cb;
     HSD_GObjEvent cam_cb;
 #ifdef MSL_CORE_HOSTED
-    u8 msl_drive, msl_contact;
+    u8 msl_drive, msl_contact, msl_time, msl_control;
 #endif
 };
 

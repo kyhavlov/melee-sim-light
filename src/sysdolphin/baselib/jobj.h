@@ -133,6 +133,9 @@ struct HSD_JObj {
     } u;
     MtxPtr envelopemtx;
     u32 id;
+    // Fighter part and source channel. Roots also record the retained
+    // contiguous count and the prefix used by stage collision.
+    uint8_t msl_part, msl_rank, msl_count, msl_width;
     int64_t msl_stage_next; // Three cache lines per joint.
 };
 #define MSL_POSE_DEFERRED (1U << 31)

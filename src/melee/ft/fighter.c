@@ -35,6 +35,17 @@
 #include "runtime/subsystem_profile.h"
 #include "inlines.h"
 #include "ftwalkcommon.h"
+#include "ftwaitanim.h"
+#include "ftCommon/ftCo_DownSpot.h"
+#include "ftCommon/ftCo_AirCatch.h"
+#include "ftCommon/ftCo_AttackAir.h"
+#include "ftCommon/ftCo_EscapeAir.h"
+#include "ftCommon/ftCo_Fall.h"
+#include "ftCommon/ftCo_FallAerial.h"
+#include "ftCommon/ftCo_ItemParasolOpen.h"
+#include "ftCommon/ftCo_JumpAerial.h"
+#include "ftCommon/ftCo_SpecialAir.h"
+#include "ftPeach/ftPe_Float.h"
 #endif
 
 #include "cm/camera.h"
@@ -1492,6 +1503,13 @@ void Fighter_ChangeMotionState(Fighter_GObj* gobj, FtMotionId msid,
                     (union CmdUnion*) unk_struct_x18->xC;
                 fp->x3E4_fighterCmdScript.loop_count = 0;
 
+#if defined(MSL_NATIVE_POSE) && defined(__AVX512F__)
+                if (!anim_start && anim_speed == 1 && fp->x590 &&
+                    (anim_blend == -1 ||
+                     (!anim_blend && !(*unk_byte_ptr)[0])) &&
+                    msl_enter_pose(fp, gobj))
+                    goto msl_entered;
+#endif
                 if (anim_start) {
                     if (fp->x590 != 0U) {
                         ftAnim_8006EBE8(gobj, anim_start - anim_speed,
@@ -1525,6 +1543,9 @@ void Fighter_ChangeMotionState(Fighter_GObj* gobj, FtMotionId msid,
                 }
 
                 ftAnim_8006E9B4(gobj);
+#if defined(MSL_NATIVE_POSE) && defined(__AVX512F__)
+            msl_entered:
+#endif
                 if ((bone_index != 0) && (*unk_byte_ptr)[0] != 0U) {
                     HSD_JObj* temp_joint = fp->parts[bone_index].x4_jobj2;
 
@@ -1819,6 +1840,122 @@ static __attribute__((noinline)) void msl_tick_status(Fighter* fp)
     }
 }
 
+#ifdef MSL_CORE_HOSTED
+static inline void msl_tick_action(Fighter* fp)
+{
+    Fighter_GObj* g = fp->gobj;
+    // A character callback installed after the transition takes precedence
+    // over the motion's ordinary completion rule (Yoshi jump, Link dair).
+    if (fp->anim_cb) {
+        fp->anim_cb(g);
+        return;
+    }
+    switch (fp->msl_action->msl_time) {
+    case MSL_TIME_WAIT:
+        if (fp->x2224_b2)
+            ftCo_DownSpot_Enter(g);
+        else
+            ftCo_8008A7A8(g, fp->ft_data->x24);
+        return;
+    case MSL_TIME_SQUAT:
+        ftCo_8008A7A8(g, fp->ft_data->x28);
+        return;
+    case MSL_TIME_WALK:
+        ftWalkCommon_800DFDDC(g);
+        return;
+    case MSL_TIME_IDLE:
+        if (!ftAnim_IsFramesRemaining(g))
+            ft_8008A2BC(g);
+        return;
+    case MSL_TIME_STRIKE:
+        if (ftCheckThrowB3(fp))
+            fp->facing_dir = -fp->facing_dir;
+        // fall through
+    case MSL_TIME_JUMP:
+        if (!ftAnim_IsFramesRemaining(g))
+            ftCo_Fall_Enter(g);
+        return;
+    case MSL_TIME_DOUBLE:
+        if (!ftAnim_IsFramesRemaining(g))
+            ftCo_FallAerial_Enter(g);
+        return;
+    case MSL_TIME_FALL:
+        if (!fp->x2228_b2) {
+            ftCo_Fall_Anim_Inner(g, &fp->mv.co.fall.x4, ftCo_SM_Fall,
+                                 ftCo_SM_FallF, ftCo_SM_FallB);
+            if (fp->mv.co.fall.x4)
+                msl_fall_pose(fp, fp->mv.co.fall.x4);
+        }
+        return;
+    case MSL_TIME_DRIFT:
+        ftCo_Fall_Anim_Inner(g, &fp->mv.co.fallaerial.x4, ftCo_SM_FallAerial,
+                             ftCo_SM_FallAerialF, ftCo_SM_FallAerialB);
+        if (fp->mv.co.fallaerial.x4)
+            msl_fall_pose(fp, fp->mv.co.fallaerial.x4);
+        return;
+    default:
+        return;
+    }
+}
+// The common prefix is shared by ftCo_Jump, JumpAerial, Fall,
+// FallAerial and interruptible AttackAir. The order of parasol, float
+// and aerial jump differs between the first and later jumps.
+static inline void msl_air_intent(Fighter* fp, unsigned mode)
+{
+    Fighter_GObj* g = fp->gobj;
+    unsigned pressed = fp->input.x668;
+    bool strike = mode == MSL_CONTROL_STRIKE;
+    if (strike && !fp->allow_interrupt)
+        return;
+    if (!strike && (pressed & HSD_PAD_B) && ftCo_SpecialAir_CheckInput(g))
+        return;
+    if (fp->item_gobj && ftCo_80095328(g, NULL))
+        return;
+    if ((pressed & HSD_PAD_A) && ftCo_800D7100(g))
+        return;
+    if ((fp->kind == FTKIND_LINK || fp->kind == FTKIND_CLINK ||
+         fp->kind == FTKIND_SAMUS) &&
+        ftCo_800C3B10(g))
+        return;
+    if (!strike && (pressed & (HSD_PAD_L | HSD_PAD_R)) && ftCo_80099A58(g))
+        return;
+    if (ftCo_AttackAir_CheckItemThrowInput(g))
+        return;
+    if ((pressed & HSD_PAD_A) && ftCo_800D705C(g))
+        return;
+    if (strike) {
+        ftCo_800CB870(g);
+        return;
+    }
+    if (mode == MSL_CONTROL_JUMP && !fp->mv.co.jump.x4) {
+        ftCo_800CB870(g);
+        return;
+    }
+    if (mode != MSL_CONTROL_DOUBLE && ftCo_800CEE70(g))
+        return;
+    if (fp->kind == FTKIND_PEACH && ftPe_8011BA54(g))
+        return;
+    if (ftCo_800CB870(g))
+        return;
+    if (mode == MSL_CONTROL_DOUBLE && !fp->cmd_vars[0])
+        return;
+    if (fp->kind == FTKIND_PEACH && ftPe_8011BAD8(g))
+        return;
+    if (mode == MSL_CONTROL_DOUBLE)
+        ftCo_800CEE70(g);
+}
+#endif
+// Throw callbacks can advance and dispatch the current action between ticks.
+void msl_fighter_action(Fighter* fp)
+{
+#ifdef MSL_CORE_HOSTED
+    msl_tick_action(fp);
+#else
+    if (fp->anim_cb)
+        fp->anim_cb(fp->gobj);
+#endif
+}
+
 // Fighter_8006A360
 static inline void msl_tick_time(Fighter* fp)
 {
@@ -1954,16 +2091,16 @@ static inline void msl_tick_time(Fighter* fp)
             if (fp->smash_attrs.state == SmashState_Charging || fp->smash_attrs.state == 4)
                 ftCo_800DEF38(gobj);
 
-            if (fp->anim_cb) {
 #ifdef MSL_SUBSYSTEM_PROFILE
+            {
                 uint64_t started = msl_profile_cycles();
 #endif
-                fp->anim_cb(gobj);
+            msl_fighter_action(fp);
 #ifdef MSL_SUBSYSTEM_PROFILE
                 msl_profile_add(MSL_PROFILE_ACTION_ANIM_CALLBACK,
                                      msl_profile_cycles() - started);
-#endif
             }
+#endif
         }
 
         ftCommon_8007E0E4(gobj);
@@ -2133,6 +2270,12 @@ static inline void msl_finish_control(Fighter* fp)
         ftCommon_8008031C(gobj);
         Fighter_UnkIncrementCounters_8006ABEC(gobj);
 
+#ifdef MSL_CORE_HOSTED
+        if (fp->msl_action->msl_control) {
+            msl_air_intent(fp, fp->msl_action->msl_control);
+            return;
+        }
+#endif
         HSD_GObjEvent callback =
 #ifdef MSL_CORE_HOSTED
             fp->msl_action->input_cb;

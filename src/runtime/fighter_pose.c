@@ -24,6 +24,7 @@
 #ifdef MSL_NATIVE_POSE
 #include <melee/ft/ft_0852.h>
 #include <melee/ft/ftdata.h>
+#include <melee/ft/ftanim.h>
 #include <melee/ft/ftcommon.h>
 #include <melee/ft/chara/ftCommon/forward.h>
 #endif
@@ -152,25 +153,37 @@ enum {
     MSL_IDLE_BODY = INT16_MAX - 1,
     MSL_SILENT = UINT8_MAX
 };
+// Indexed by physical joint, not source preorder. Offsets are in floats.
+// The high bit marks constant tracks, which have no per-frame stride.
+// The store mask names words within the first cache line of the joint.
 typedef struct MslBodySlot {
-    int32_t delta;
-    uint8_t source;     // authored channel, or MSL_SILENT for an unkeyed part
-    uint8_t requested;  // ordered list of joint indices, dense from slot zero
-    union {
-        struct { uint8_t count, active; }; // slot 0
-        uint16_t stride; // slot 1, shared across all nonconstant channels
-        struct { uint8_t width, rig; }; // slot 2, direct collision channels
-    };
-    uint8_t part, rank;
-    uint16_t mask;
     uint32_t offset;
+    uint16_t fields;
+    uint8_t source, requested;
 } MslBodySlot;
-_Static_assert(sizeof(MslBodySlot) == sizeof(MslPoseCommand), "body slot");
-
-static inline MslBodySlot* msl_slots(const MslFighterPoseJoint* root)
+// The held mask records channels controlled by gameplay. selected contains
+// exceptions to the collision prefix and previously dormant joints requested
+// by a consumer. Each admission fits in the original command arena.
+typedef struct MslCursor {
+    uint16_t stride;
+    uint8_t count, active, width, seeking;
+    uint64_t held[3];
+    uint8_t selected[];
+} MslCursor;
+_Static_assert(sizeof(MslCursor) + 4 <= 4 * sizeof(MslPoseCommand),
+               "four-joint minimum");
+static inline MslCursor* msl_cursor(const MslFighterPoseJoint* r)
 {
-    MslFighterPose* pose = active_pose();
-    return (MslBodySlot*) (pose->msl_stream + (root - pose->joints));
+    MslFighterPose* p = active_pose();
+    return (MslCursor*)(p->msl_stream + (r - p->joints));
+}
+static inline const MslBodySlot* msl_slots(const MslFighterPoseJoint* root)
+{
+    return active_programs()->motion + root->program_node_index;
+}
+static inline bool msl_held(const MslCursor* c, unsigned k)
+{
+    return (c->held[k / 64] >> (k % 64)) & 1;
 }
 
 static inline const MslFighterPoseJoint*
@@ -183,23 +196,19 @@ static inline bool msl_bound_track(const MslFighterPoseJoint* n)
 {
     const MslFighterPoseJoint* r = msl_owner(n);
     return r->msl_span == MSL_MOTION_BODY &&
-           msl_slots(r)[n - r].source != MSL_SILENT;
-}
-
-static inline HSD_JObj* msl_body_joint(const MslFighterPoseJoint* r,
-                                       const MslBodySlot* s)
-{
-    return (HSD_JObj*) ((uintptr_t) r->joint + s->delta);
+           !msl_held(msl_cursor(r), n->joint - r->joint) &&
+           msl_slots(r)[n->joint - r->joint].source != MSL_SILENT;
 }
 
 static inline unsigned msl_body_sample(const MslFighterPoseJoint* r,
                                        const MslBodySlot* s)
 {
-    if (!s->mask)
+    if (!s->fields)
         return 0;
-    const MslFighterPoseProgramNode* key =
-        active_programs()->nodes + r->program_node_index + s->source;
-    return (s->offset & 0x7fffffff) + r->last_table_frame * key->sample_stride + 1;
+    unsigned off = s->offset;
+    unsigned index = r->program_node_index + s->source;
+    unsigned stride = active_programs()->nodes[index].sample_stride;
+    return (off & 0x7fffffffu) + 1 + r->last_table_frame * stride;
 }
 
 // If a part is requested outside the usual geometry walk, refresh it from
@@ -207,33 +216,40 @@ static inline unsigned msl_body_sample(const MslFighterPoseJoint* r,
 static void msl_request_part(MslFighterPoseJoint* first, HSD_JObj* joint,
                              unsigned part)
 {
-    MslBodySlot* s = msl_slots(first);
+    const MslBodySlot* s = msl_slots(first);
+    MslCursor* c = msl_cursor(first);
     joint->msl_local = msl_body_sample(first, s + part);
-    s[s->count++].requested = part;
+    c->selected[c->count++] = part;
 }
 
 // Materialize independent clocks only at a track-edit boundary. No transforms
 // are computed here. Last samples can retain immutable table references.
+static void msl_resume_seek(MslFighterPoseJoint*);
 static void msl_split_body(MslFighterPoseJoint* r)
 {
-    MslBodySlot* s = msl_slots(r);
+    const MslBodySlot* s = msl_slots(r);
     MslFighterPoseJoint clock = *r;
+    unsigned seek = msl_cursor(r)->seeking;
     r->track_start = 0;
     for (unsigned i = 0; i < r->tree_count; i++) {
         MslFighterPoseJoint* n = r + i;
         HSD_JObj* j = n->joint;
+        unsigned k = j - r->joint;
         if (j->msl_local & MSL_POSE_DEFERRED)
-            j->msl_local = msl_body_sample(&clock, s + i);
+            j->msl_local = msl_body_sample(&clock, s + k);
         n->msl_span = 0;
-        bool attached = s[i].source != MSL_SILENT;
+        bool attached =
+            s[k].source != MSL_SILENT && !msl_held(msl_cursor(r), k);
         if (attached) {
             n->flags = clock.flags;
             n->program_is_figa = 1;
-            n->program_node_index = clock.program_node_index + s[i].source;
+            n->program_node_index = clock.program_node_index + s[k].source;
             n->curr_frame = clock.curr_frame;
             n->end_frame = clock.end_frame;
             n->framerate = clock.framerate;
             n->last_table_frame = clock.last_table_frame;
+            if (seek)
+                msl_resume_seek(n);
         } else if (!i) {
             n->flags = AOBJ_NO_ANIM;
             n->curr_frame = n->end_frame = 0;
@@ -414,6 +430,7 @@ static void msl_reindex(MslFighterPose* pose)
         pose->ecb[b].first = plan[first].delta;
         pose->ecb[b].program = code;
         pose->ecb[b].width = code ? n - 1 : 0;
+        pose->joints[first].joint->msl_width = code ? n : 0;
     }
 }
 
@@ -1443,9 +1460,9 @@ void msl_fighter_pose_remove_tree(HSD_JObj* root)
     if (root_node->msl_span == MSL_IDLE_BODY)
         return;
     if (root_node->msl_span == MSL_MOTION_BODY) {
-        MslBodySlot* slots = msl_slots(root_node);
+        const MslBodySlot* slots = msl_slots(root_node);
         for (unsigned i = 0; i < root_node->tree_count; i++) {
-            HSD_JObj* j = msl_body_joint(root_node, slots + i);
+            HSD_JObj* j = root + i;
             if (j->msl_local & MSL_POSE_DEFERRED)
                 j->msl_local = msl_body_sample(root_node, slots + i);
         }
@@ -1783,17 +1800,16 @@ void msl_pose_attach(HSD_JObj* j, FigaTree* tree, uint16_t id, uint16_t offset)
 // still see the outgoing segment. The ordinary SRT reset follows
 // ftAnim_8006FA58/8006FB88. A protected rotation can retain a sample from
 // the previous segment until it is read.
-bool msl_body_start(Fighter* fp, HSD_JObj* root, float start, float rate,
-                    bool loop, bool reuse)
+bool msl_body_start(Fighter* fp, HSD_JObj* root, FigaTree* tree, float start,
+                    float rate, bool loop, bool reuse)
 {
     bool blend = root == fp->x8AC_animSkeleton;
     MslFighterPoseJoint* r = pose_joint(root);
-    if (!r || r->parent_index != UINT16_MAX || r->tree_count >= 255)
+    if (!r || !tree || r->parent_index != UINT16_MAX ||
+        root->msl_count != r->tree_count || Fighter_AnimSourceParts(fp))
         return false;
-    if (reuse && (r->msl_span < MSL_IDLE_BODY ||
-                  r->msl_source_parts != Fighter_AnimSourceParts(fp)))
+    if (reuse && r->msl_span < MSL_IDLE_BODY)
         return false;
-    FigaTree* tree = fp->x590;
     if (rate != 1 || !(start >= 0 && start < tree->frames) ||
         start != truncf(start) || !(tree->type & 1) ||
         (tree->flags & AOBJ_NO_UPDATE))
@@ -1801,48 +1817,45 @@ bool msl_body_start(Fighter* fp, HSD_JObj* root, float start, float rate,
     const MslFighterPosePrograms* p = active_programs();
     const MslFighterPoseProgram* a = p->programs + find_program(tree);
     if (tree->frames >= a->sample_count || a->node_count >= MSL_SILENT ||
-        p->value_count > INT32_MAX || r->tree_count < 2 ||
-        a->frame_value_count > UINT16_MAX)
+        p->value_count > INT32_MAX || a->frame_value_count > UINT16_MAX)
         return false;
-    MslBodySlot* s = msl_slots(r);
     unsigned n = r->tree_count;
-    unsigned parts = Fighter_AnimSourceParts(fp);
-    unsigned rank = 0, bound = 0, active = 0;
-    // Offset bit 31 distinguishes constant tracks from rows that
-    // advance by the shared stride. The compiled values use 31 bits.
+    if (a->msl_rig_kind != fp->kind + 1 || a->msl_live != n || n < 4 || n > 192)
+        return false;
+    const MslBodySlot* program = p->motion + a->node_start;
+    unsigned active = 0, bad = 0;
+    uint64_t held[3] = {0};
+    for (unsigned i = 0; i < n; i++) {
+        HSD_JObj* j = root + i;
+        bad |= (j->flags & (JOBJ_CLASSICAL_SCALE | JOBJ_USER_DEF_MTX |
+                            JOBJ_JOINT | JOBJ_MTX_INDEP_SRT)) ^
+               JOBJ_CLASSICAL_SCALE;
+        bad |= j->robj != NULL;
+        bad |= program[i].requested ^ j->msl_rank;
+        bad |= ((MslFighterPoseJoint*)j->aobj)->path != NULL;
+        if (!msl_fighter_part_can_animate(fp, j->msl_part))
+            held[i / 64] |= UINT64_C(1) << (i % 64);
+        else
+            active += program[i].fields != 0;
+    }
+    if (bad || !active)
+        return false;
+    unsigned width = 0;
+#ifdef __AVX512VL__
+    width = blend ? 0 : root->msl_width;
+#endif
+    if (held[0] & ((1ull << width) - 1))
+        width = 0;
+    int scaled = fp->ft_data->x8->x10;
     if (reuse) {
+        const MslBodySlot* old =
+            r->msl_span == MSL_MOTION_BODY ? msl_slots(r) : NULL;
         for (unsigned i = 0; i < n; i++) {
-            MslBodySlot* slot = s + i;
-            HSD_JObj* j = msl_body_joint(r, slot);
-            if ((j->flags & (JOBJ_CLASSICAL_SCALE | JOBJ_USER_DEF_MTX |
-                             JOBJ_JOINT | JOBJ_MTX_INDEP_SRT)) !=
-                    JOBJ_CLASSICAL_SCALE ||
-                j->robj || j != r[i].joint)
-                return false;
-            unsigned lane = slot->rank;
-            if (lane >= a->node_count ||
-                !msl_fighter_part_can_animate(fp, slot->part))
-                continue;
-            const MslFighterPoseProgramNode* key =
-                p->nodes + a->node_start + lane;
-            if (key->track_count) {
-                if (key->sample_count <= tree->frames)
-                    return false;
-                active++;
-            }
-        }
-        if (!active)
-            return false;
-        int scaled = fp->ft_data->x8->x10;
-        for (unsigned i = 0; i < n; i++) {
-            MslBodySlot* k = s + i;
-            HSD_JObj* j = msl_body_joint(r, k);
-            unsigned part = k->part;
+            HSD_JObj* j = root + i;
+            unsigned part = j->msl_part;
             bool preserve = msl_fighter_part_flag_b0(fp, part);
             bool fixed = msl_fighter_part_flag_b5(fp, part);
-            if (part >= FtPart_TransN &&
-                part < ftPartsTable[fp->kind]->parts_num &&
-                !fp->parts[part].flags_b2 && (!fixed || preserve)) {
+            if (i && (!fixed || preserve)) {
                 HSD_Joint* rest = msl_hsd_native_dat_pointer_from_id(j->id);
                 j->flags |= JOBJ_MTX_DIRTY;
                 if (!preserve) {
@@ -1854,77 +1867,14 @@ bool msl_body_start(Fighter* fp, HSD_JObj* root, float start, float rate,
                 j->scale = rest->scale;
                 j->translate = rest->position;
             }
-            if (part == scaled && part >= FtPart_TransN &&
-                part < ftPartsTable[fp->kind]->parts_num &&
-                !fp->parts[part].flags_b2)
+            if (part == scaled && i)
                 ftCommon_8007F6A4(fp, j);
             if (j->msl_local & MSL_POSE_DEFERRED)
-                j->msl_local = msl_body_sample(r, k);
-            unsigned lane = k->rank;
-            k->source = MSL_SILENT;
-            k->mask = 0;
-            if (lane >= a->node_count || preserve || fixed)
-                continue;
-            const MslFighterPoseProgramNode* key =
-                p->nodes + a->node_start + lane;
-            if (!key->track_count)
-                continue;
-            k->source = lane;
-            k->mask = key->field_mask;
-            k->offset = key->frame_value_offset |
-                        (key->sample_stride ? 0u : 0x80000000u);
+                j->msl_local = msl_body_sample(r, old + i);
         }
     } else {
-        for (unsigned part = 0; part < FIGHTER_PARTS_ALLOC_COUNT && bound < n;
-             part++) {
-            FighterBone* b = fp->parts + part;
-            if (!b->flags_b1)
-                continue;
-            if (b->flags_b2) {
-                u32 f = ftParts_8007506C(fp->kind, part);
-                if (f && !(f & parts))
-                    continue;
-            }
-            HSD_JObj* j = blend ? b->x4_jobj2 : b->joint;
-            unsigned lane = rank++;
-            if (!j || (j->flags & JOBJ_MSL_GAMEPLAY_COLD))
-                continue;
-            MslFighterPoseJoint* node = pose_joint(j);
-            if (!node || node != r + bound ||
-                (j->flags & (JOBJ_CLASSICAL_SCALE | JOBJ_USER_DEF_MTX |
-                             JOBJ_JOINT | JOBJ_MTX_INDEP_SRT)) !=
-                    JOBJ_CLASSICAL_SCALE ||
-                j->robj || node->path)
-                return false;
-            intptr_t delta = (intptr_t)j - (intptr_t)root;
-            if (delta < INT32_MIN || delta > INT32_MAX)
-                return false;
-            MslBodySlot* slot = s + bound++;
-            slot->delta = delta;
-            slot->source = MSL_SILENT;
-            slot->mask = 0;
-            slot->rank = lane;
-            slot->part = part;
-            if (lane >= a->node_count ||
-                !msl_fighter_part_can_animate(fp, part))
-                continue;
-            const MslFighterPoseProgramNode* key =
-                p->nodes + a->node_start + lane;
-            if (!key->track_count)
-                continue;
-            if (key->sample_count <= tree->frames)
-                return false;
-            slot->source = lane;
-            slot->mask = key->field_mask;
-            slot->offset = key->frame_value_offset |
-                           (key->sample_stride ? 0u : 0x80000000u);
-            active++;
-        }
-        if (bound != n || !active)
-            return false;
         for (unsigned i = 1; i < n; i++)
             r[i].msl_span = -(int)i;
-        r->msl_source_parts = parts;
     }
     // This is the only live clock, even for a program with an unkeyed root.
     r->curr_frame = start;
@@ -1935,9 +1885,13 @@ bool msl_body_start(Fighter* fp, HSD_JObj* root, float start, float rate,
     r->program_node_index = a->node_start;
     r->msl_span = MSL_MOTION_BODY;
     r->last_table_frame = MSL_FIGHTER_POSE_TABLE_FRAME_NONE;
-    s[1].stride = a->frame_value_count;
-    s->active = active;
-    s->count = 0;
+    MslCursor* c = msl_cursor(r);
+    c->stride = a->frame_value_count;
+    c->active = active;
+    c->seeking = 0;
+    c->count = 0;
+    c->width = width;
+    memcpy(c->held, held, sizeof(held));
     return true;
 }
 
@@ -1957,12 +1911,11 @@ static inline void msl_body_copy(HSD_JObj* src, HSD_JObj* dst)
                  (src->flags & JOBJ_USE_QUATERNION) | JOBJ_MTX_DIRTY;
 }
 
-
 #ifdef __AVX512F__
 // The first 64 bytes hold flags, rotation, scale and translation.
 // Expand only the channels present in the motion. Each update clears
 // the rotation reference since the value is now in the joint record.
-static inline void msl_sample_rig(HSD_JObj* root, const MslRigLane* lane,
+static inline void msl_sample_rig(HSD_JObj* root, const MslBodySlot* lane,
                                   unsigned n, const float* samples,
                                   unsigned row)
 {
@@ -1981,10 +1934,121 @@ static inline void msl_sample_rig(HSD_JObj* root, const MslRigLane* lane,
 }
 #endif
 
+#if defined(__AVX512F__)
+// A zero-start unit-rate move can replace the old cursor and publish its
+// initial sample during the costume reset. Validate all protected channels
+// first. The normal activation path still owns custom rates and transitions.
+bool msl_open_action(Fighter* fp, HSD_JObj* root)
+{
+    MslFighterPoseJoint* r = pose_joint(root);
+    if (!r || r->msl_span < MSL_IDLE_BODY || !root->msl_width ||
+        Fighter_AnimSourceParts(fp))
+        return false;
+    FigaTree* tree = fp->x590;
+    const MslFighterPosePrograms* p = active_programs();
+    const MslFighterPoseProgram* a = p->programs + find_program(tree);
+    unsigned n = r->tree_count;
+    if (a->msl_live != n || a->msl_rig_kind != fp->kind + 1 || !a->msl_tracks ||
+        !a->sample_count ||
+        !(tree->frames > 0.f && tree->frames < a->sample_count) ||
+        !(tree->type & 1) || (tree->flags & AOBJ_NO_UPDATE) ||
+        a->frame_value_count > UINT16_MAX || a->node_count >= MSL_SILENT)
+        return false;
+    MslCursor* c = msl_cursor(r);
+    if (!c->width || c->width != root->msl_width)
+        return false;
+    const MslBodySlot* program = p->motion + a->node_start;
+    unsigned active = a->msl_tracks;
+    for (unsigned b = 0; b < 3; b++) {
+        uint64_t owned = c->held[b];
+        while (owned) {
+            unsigned i = 64 * b + __builtin_ctzll(owned);
+            if (msl_fighter_part_flag_b5(fp, root[i].msl_part))
+                return false;
+            active -= !!program[i].fields;
+            owned &= owned - 1;
+        }
+    }
+    if (!active)
+        return false;
+    msl_fighter_pose_remove_tree(fp->x8AC_animSkeleton);
+    fp->x8A4_animBlendFrames = 0;
+    fp->x8A8_anim_frame = 0;
+    fp->x3E4_fighterCmdScript.timer = 0;
+    HSD_AObjInitEndCallBack();
+    unsigned width = c->width;
+    c->active = active;
+    c->seeking = 0;
+    c->stride = a->frame_value_count;
+    c->count = 0;
+    r->curr_frame = 0;
+    r->end_frame = tree->frames;
+    r->framerate = 1;
+    r->flags =
+        (tree->flags & AOBJ_LOOP) | (Fighter_AnimFlag(fp, 1) ? AOBJ_LOOP : 0);
+    r->program_node_index = a->node_start;
+    r->msl_span = MSL_MOTION_BODY;
+    r->last_table_frame = 0;
+    unsigned scaled = fp->ft_data->x8->x10;
+    const float* values = p->values;
+    unsigned base = r - active_pose()->joints;
+    if (root->msl_local)
+        msl_pose_resolve(root);
+    msl_sample_rig(root, program, 1, values, 0);
+    unsigned held = !!(c->held[0] | c->held[1] | c->held[2]);
+    __m512 scale = _mm512_set1_ps(1.f / fp->ft_data->x0->model_scaling);
+    for (unsigned i = 1; i < width; i++) {
+        HSD_JObj* j = root + i;
+        HSD_Joint* rest = msl_hsd_native_dat_pointer_from_id(j->id);
+        unsigned off = program[i].offset & 0x7fffffff,
+                 fields = program[i].fields;
+        __m512 local = _mm512_maskz_expandloadu_ps(0xfdc0, &rest->rotation);
+        if (j->msl_part == scaled)
+            local = _mm512_mask_mov_ps(local, 0x1c00, scale);
+        local = _mm512_mask_expandloadu_ps(local, fields, values + off);
+        unsigned flags = (j->flags & ~JOBJ_USE_QUATERNION) | JOBJ_MTX_DIRTY;
+        local = _mm512_mask_mov_ps(
+            local, 0x10, _mm512_castsi512_ps(_mm512_set1_epi32(flags)));
+        _mm512_mask_storeu_ps(j, 0xfdf0, local);
+    }
+    for (unsigned i = width; i < n; i++) {
+        HSD_JObj* j = root + i;
+        HSD_Joint* rest = msl_hsd_native_dat_pointer_from_id(j->id);
+        bool skip = held && msl_held(c, i);
+        unsigned off = program[i].offset & 0x7fffffff,
+                 fields = skip ? 0 : program[i].fields;
+        __m512 local = _mm512_maskz_expandloadu_ps(0xfdc0, &rest->rotation);
+        if (j->msl_part == scaled)
+            local = _mm512_mask_mov_ps(local, 0x1c00, scale);
+        local = _mm512_mask_expandloadu_ps(local, fields, values + off);
+        unsigned flags = (j->flags & ~JOBJ_USE_QUATERNION) | JOBJ_MTX_DIRTY;
+        unsigned ref = 0;
+        if (skip || (fields && fields != 0x1c0)) {
+            c->selected[c->count++] = i;
+            if (skip)
+                ref = j->msl_local;
+        } else
+            ref = msl_deferred_sample(base, i);
+        local = _mm512_mask_mov_ps(
+            local, 0x10, _mm512_castsi512_ps(_mm512_set1_epi32(flags)));
+        local = _mm512_mask_mov_ps(local, 0x20,
+                                   _mm512_castsi512_ps(_mm512_set1_epi32(ref)));
+        _mm512_mask_storeu_ps(j, skip ? 0xfc30 : 0xfdf0, local);
+    }
+    msl_core_aobj_context()->active_count = active;
+    HSD_AObjInvokeCallBacks();
+    return true;
+}
+#endif
+
 static inline __attribute__((always_inline)) bool
 msl_body_step(MslFighterPoseJoint* r, bool blend, Fighter* target)
 {
-    MslBodySlot* s = msl_slots(r);
+    const MslBodySlot* s = msl_slots(r);
+    if (msl_cursor(r)->seeking) {
+        msl_split_body(r);
+        return false;
+    }
     bool first = r->flags & AOBJ_FIRST_PLAY;
     float frame = first ? r->curr_frame : r->curr_frame + 1.0f;
     unsigned flags = r->flags & ~(AOBJ_FIRST_PLAY | AOBJ_REWINDED);
@@ -2005,43 +2069,28 @@ msl_body_step(MslFighterPoseJoint* r, bool blend, Fighter* target)
     const MslFighterPosePrograms* p = active_programs();
     unsigned tick = (unsigned)frame;
     unsigned keep = blend ? ~0u : ~JOBJ_USE_QUATERNION;
+    MslCursor* c = msl_cursor(r);
     if (first) {
         MslFighterPose* pose = active_pose();
         unsigned base = r - pose->joints;
-        MslPoseTopology* t = msl_topology(pose) + base;
+        MslPoseTopology* t = msl_topology(pose);
 #ifdef __AVX512F__
-        unsigned width = 0, binding = 0;
-        if (!blend && r->tree_count > 2) {
-            while (binding < pose->ecb_count) {
-                if (pose->ecb[binding].width &&
-                    pose->ecb[binding].joints[0] == base) {
-                    width = pose->ecb[binding].width + 1;
-                    break;
-                }
-                binding++;
-            }
-            s[2].width = width;
-            s[2].rig = binding;
-        }
+        if (blend)
+            c->width = 0;
 #endif
         for (unsigned i = 0; i < r->tree_count; i++) {
-            MslBodySlot* k = s + i;
-#ifdef __AVX512F__
-            if (width && (unsigned)k->delta < width * sizeof(HSD_JObj)) {
-                HSD_JObj* j = msl_body_joint(r, k);
+            HSD_JObj* j = r->joint + i;
+            if (i < c->width) {
                 if (j->msl_local)
                     msl_pose_resolve(j);
-                MslRigLane* lane =
-                    pose->ecb[binding].local + (k->delta / sizeof(HSD_JObj));
-                lane->offset = k->mask ? k->offset : 0x80000000u;
-                lane->fields = k->mask << 6;
                 continue;
             }
-#endif
-            if (blend || (t[i].parent & 0x8000) || (k->mask && k->mask != 7)) {
-                s[s->count++].requested = i;
+            unsigned mask = s[i].fields >> 6;
+            if (msl_held(c, i) || blend ||
+                (t[pose_joint(j) - pose->joints].parent & 0x8000) ||
+                (mask && mask != 7)) {
+                c->selected[c->count++] = i;
             } else {
-                HSD_JObj* j = msl_body_joint(r, k);
                 j->flags = (j->flags & keep) | JOBJ_MTX_DIRTY;
                 if (j->msl_local)
                     msl_pose_resolve(j);
@@ -2049,18 +2098,16 @@ msl_body_step(MslFighterPoseJoint* r, bool blend, Fighter* target)
             }
         }
     }
-    unsigned stride = s[1].stride;
-    unsigned row = tick * stride;
+    unsigned row = tick * c->stride;
 #ifdef __AVX512F__
-    if (!blend && r->tree_count > 2 && s[2].width)
-        msl_sample_rig(r->joint, active_pose()->ecb[s[2].rig].local, s[2].width,
-                       p->values, row);
+    msl_sample_rig(r->joint, s, c->width, p->values, row);
 #endif
-    for (unsigned i = 0; i < s->count; i++) {
-        const MslBodySlot* op = s + (blend ? i : s[i].requested);
-        HSD_JObj* j = msl_body_joint(r, op);
+    for (unsigned i = 0; i < c->count; i++) {
+        unsigned k = c->selected[i];
+        const MslBodySlot* op = s + k;
+        HSD_JObj* j = r->joint + k;
         j->flags = (j->flags & keep) | JOBJ_MTX_DIRTY;
-        unsigned mask = op->mask;
+        unsigned mask = msl_held(c, k) ? 0 : op->fields >> 6;
         if (mask) {
             unsigned off = op->offset;
             unsigned sample = (off & 0x7fffffffu) + (off >> 31 ? 0 : row);
@@ -2085,16 +2132,16 @@ msl_body_step(MslFighterPoseJoint* r, bool blend, Fighter* target)
 #endif
             }
         }
-        if (target && i && msl_fighter_part_can_animate(target, op->part))
-            msl_body_copy(j, target->parts[op->part].joint);
+        if (target && k && msl_fighter_part_can_animate(target, j->msl_part))
+            msl_body_copy(j, target->parts[j->msl_part].joint);
     }
     r->flags = flags;
     r->curr_frame = frame;
     r->last_table_frame = tick;
     if (flags & AOBJ_NO_ANIM)
-        msl_core_aobj_context()->ended_count = s->active;
+        msl_core_aobj_context()->ended_count = c->active;
     else
-        msl_core_aobj_context()->active_count = s->active;
+        msl_core_aobj_context()->active_count = c->active;
     HSD_AObjInvokeCallBacks();
     return true;
 }
@@ -2110,12 +2157,11 @@ bool msl_body_blend(Fighter* fp, HSD_JObj* root, float t, float inverse)
     MslFighterPoseJoint* r = pose_joint(root);
     if (!r || r->msl_span != MSL_MOTION_BODY)
         return false;
-    const MslBodySlot* slots = msl_slots(r);
     HSD_JObj* source[FIGHTER_PARTS_ALLOC_COUNT];
     HSD_JObj* target[FIGHTER_PARTS_ALLOC_COUNT];
     unsigned count = 0;
     for (unsigned i = 1; i < r->tree_count; i++) {
-        unsigned part = slots[i].part;
+        unsigned part = r[i].joint->msl_part;
         FighterBone* b = &fp->parts[part];
         if (!msl_fighter_part_can_animate(fp, part))
             continue;
@@ -3277,8 +3323,205 @@ static void msl_add_landing(MslFighterPosePrograms* p, uint16_t token,
     }
 }
 
+// A rate change after a fractional seek must continue from the decoded
+// track time, including the final wait adjustment, before adding the rate.
+static void msl_resume_seek(MslFighterPoseJoint* n)
+{
+    MslFighterPose* pose = active_pose();
+    materialize_figa_tracks(n);
+    for (unsigned i = 0; i < n->track_count; i++) {
+        MslFighterPoseTrack* t = pose->tracks + n->track_start + i;
+        request_track(t, n->curr_frame);
+        interpret_track(n, t, 0, false, NULL);
+    }
+    n->decoder_synced = 1;
+}
+
+typedef struct MslAimAxis {
+    uint32_t offset;
+    uint16_t dst;
+    int16_t origin;
+} MslAimAxis;
+
+static int msl_compile_aim(MslFighterPosePrograms* p, MslFighterPoseProgram* a)
+{
+    if (!a->msl_live || a->aim || !a->track_count ||
+        a->track_count > UINT16_MAX)
+        return 0;
+    MslAimAxis* axes = calloc(a->track_count, sizeof(*axes));
+    if (!axes)
+        return -1;
+    unsigned count = 0;
+    for (unsigned i = 0; i < a->msl_live; i++) {
+        const MslBodySlot* op = p->motion + a->node_start + i;
+        if (!op->fields)
+            continue;
+        const MslFighterPoseProgramNode* k =
+            p->nodes + a->node_start + op->source;
+        for (unsigned j = 0; j < k->track_count; j++) {
+            unsigned ix = k->track_start + j;
+            const FigaTrack* src = a->tree->tracks + ix;
+            unsigned list = p->curve_offsets[a->track_map_start + ix];
+            if (!list) {
+                free(axes);
+                return 0;
+            }
+            unsigned dst = i * sizeof(HSD_JObj) + offsetof(HSD_JObj, rotate) +
+                           4 * msl_srt_field(src->obj_type);
+            axes[count++] = (MslAimAxis){list - 1, dst, src->startframe};
+        }
+    }
+    a->aim = axes;
+    a->axes = count;
+    return 0;
+}
+
+// ftCo_80091E78 seeks the second tree directly from stick direction.
+// Consume one key per live channel and keep one seek position. A preexisting
+// partial binding may include untouched channels, so leave that case alone.
+bool msl_seek_layer(Fighter* fp, FigaTree* t, float frame)
+{
+    HSD_JObj* root = fp->x8AC_animSkeleton;
+    MslFighterPoseJoint* r = pose_joint(root);
+    if (!r || !t || fp->kind == FTKIND_KIRBY || Fighter_AnimSourceParts(fp) ||
+        !(frame >= 0 && frame < t->frames) || frame == truncf(frame))
+        return false;
+    const MslFighterPosePrograms* p = active_programs();
+    const MslFighterPoseProgram* a = p->programs + find_program(t);
+    if (!a->aim || a->msl_rig_kind != fp->kind + 1 ||
+        r->tree_count != a->msl_live)
+        return false;
+    if (root->msl_count != a->msl_live)
+        return false;
+    for (unsigned i = 0; i < r->tree_count; i++) {
+        unsigned part = root[i].msl_part;
+        if (msl_fighter_part_flag_b5(fp, part))
+            return false;
+        if (r->msl_span == MSL_MOTION_BODY &&
+            msl_held(msl_cursor(r), i) != msl_fighter_part_flag_b0(fp, part))
+            return false;
+    }
+    if (r->msl_span != MSL_MOTION_BODY) {
+        if (!r->msl_span) {
+            for (unsigned i = 0; i < r->tree_count; i++)
+                if (is_attached(r + i) || r[i].path)
+                    return false;
+        } else if (r->msl_span != MSL_IDLE_BODY)
+            return false;
+        if (!msl_body_start(fp, root, t, 0, 1, false, false))
+            return false;
+    } else if (r->program_node_index != a->node_start ||
+               r->flags & AOBJ_FIRST_PLAY)
+        return false;
+    MslCursor* c = msl_cursor(r);
+    ftAnim_8006FB88(fp, FtPart_TransN, fp->x108_costume_joint->child);
+    HSD_AObjInitEndCallBack();
+    unsigned any = !!(c->held[0] | c->held[1] | c->held[2]);
+    for (unsigned i = 0; i < a->axes; i++) {
+        MslAimAxis op = a->aim[i];
+        unsigned k = op.dst / sizeof(*root);
+        if (any && msl_held(c, k))
+            continue;
+        float time = (float)op.origin + frame;
+        if (time < 0)
+            continue;
+        const MslCurve* v = p->curves + op.offset;
+        float terminal = 0;
+        while (!v->last && time >= v->length) {
+            terminal = v->length;
+            time -= terminal;
+            v++;
+        }
+        if (v->last)
+            time += terminal;
+        float value = msl_interpolate(v, time);
+        unsigned field = op.dst % sizeof(*root);
+        if (field >= offsetof(HSD_JObj, scale) &&
+            field < offsetof(HSD_JObj, translate) &&
+            fabsf_bitwise(value) < 1e-3f)
+            value = 1e-3f;
+        if (!k) {
+            if (root->msl_local)
+                msl_pose_resolve(root);
+            root->flags |= JOBJ_MTX_DIRTY;
+        }
+        memcpy((char*)root + op.dst, &value, 4);
+    }
+    r->flags = t->flags & AOBJ_LOOP;
+    r->last_table_frame = MSL_FIGHTER_POSE_TABLE_FRAME_NONE;
+    r->curr_frame = frame;
+    c->seeking = 1;
+    msl_core_aobj_context()->active_count = c->active;
+    HSD_AObjInvokeCallBacks();
+    return true;
+}
+// Binding is determined by the Figa channel rank in the source costume.
+// Verify the actual ranks at activation. Non-contiguous or changed costumes
+// retain individual clocks.
+static int msl_compile_motion_set(MslFighterPosePrograms* p)
+{
+    size_t bytes = (sizeof(*p->motion) * p->node_count + 4095) & ~(size_t)4095;
+    p->motion = aligned_alloc(4096, bytes);
+    if (!p->motion)
+        return -1;
+    memset(p->motion, 0, bytes);
+    for (unsigned kind = 0; kind < FTKIND_MAX; kind++) {
+        ftData* data = gFtDataList[kind];
+        if (!data || !data->x44 || !ftData_Table_Unk0[kind].data)
+            continue;
+        struct UnkCostumeList* c = CostumeListsForeachCharacter + kind;
+        if (!c->numCostumes || !c->costume_list || !c->costume_list[0].joint)
+            continue;
+        uint8_t channel[256];
+        unsigned count = msl_rig_map(kind, c->costume_list[0].joint, channel);
+        if (!count || count > 192)
+            continue;
+        for (unsigned i = 0; i < ftData_Table_Unk0[kind].count; i++) {
+            unsigned token = (uint16_t)data->xC[i].x14;
+            if (!token || token > p->program_count)
+                continue;
+            MslFighterPoseProgram* a = p->programs + token - 1;
+            if (a->msl_rig_kind || count > a->node_count ||
+                a->node_count >= MSL_SILENT)
+                continue;
+            unsigned j;
+            unsigned tracks = 0;
+            for (j = 0; j < count; j++) {
+                unsigned lane = channel[j];
+                MslBodySlot* k = p->motion + a->node_start + j;
+                k->fields = 0;
+                k->offset = 0x80000000u;
+                k->source = MSL_SILENT;
+                k->requested = lane;
+                if (lane >= a->node_count)
+                    continue;
+                const MslFighterPoseProgramNode* key =
+                    p->nodes + a->node_start + lane;
+                if (!key->track_count)
+                    continue;
+                if (key->sample_count <= a->tree->frames)
+                    break;
+                tracks++;
+                k->source = lane;
+                k->fields = key->field_mask << 6;
+                k->offset = key->frame_value_offset |
+                            (key->sample_stride ? 0u : 0x80000000u);
+            }
+            if (j == count) {
+                a->msl_rig_kind = kind + 1;
+                a->msl_live = count;
+                a->msl_tracks = tracks;
+                if (i == ftCo_SM_Guard && msl_compile_aim(p, a))
+                    return -1;
+            }
+        }
+    }
+    return 0;
+}
 int msl_pose_compile_landings(MslFighterPosePrograms* p)
 {
+    if (msl_compile_motion_set(p))
+        return -1;
     for (int kind = 0; kind < FTKIND_MAX; ++kind) {
         ftData* data = gFtDataList[kind];
         if (!data || !data->x0 || !ftData_Table_Unk0[kind].data ||
@@ -3558,6 +3801,10 @@ void msl_fighter_pose_programs_deinit(MslFighterPosePrograms* programs)
 {
 #ifdef MSL_CORE_NATIVE
 #ifdef MSL_NATIVE_POSE
+    if (programs->programs)
+        for (unsigned i = 0; i < programs->program_count; i++)
+            free(programs->programs[i].aim);
+    free(programs->motion);
     free(programs->euler);
     free(programs->curve_offsets);
     free(programs->curves);

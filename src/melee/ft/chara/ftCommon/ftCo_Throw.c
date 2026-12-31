@@ -221,9 +221,7 @@ void fn_800DD568(Fighter_GObj* gobj)
     Fighter* fp = GET_FIGHTER(gobj);
     ftAnim_SetAnimRate(gobj, 1.0f);
     ftAnim_8006EBA4(gobj);
-    if (fp->anim_cb != NULL) {
-        fp->anim_cb(gobj);
-    }
+    msl_fighter_action(fp);
     fp->mv.co.throw.x4 = 0;
     fp->mv.co.throw.x8 = 1;
     if (fp->victim_gobj != NULL) {
@@ -238,9 +236,7 @@ void fn_800DD5EC(Fighter_GObj* gobj)
     while (fp->cmd_vars[0] == 0) {
         ftAnim_8006EBA4(gobj);
     }
-    if (fp->anim_cb != NULL) {
-        fp->anim_cb(gobj);
-    }
+    msl_fighter_action(fp);
     ftAnim_SetAnimRate(gobj, 1.0f);
     fp->mv.co.throw.x4 = 0;
     fp->mv.co.throw.x8 = 1;

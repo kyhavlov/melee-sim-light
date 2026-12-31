@@ -73,8 +73,10 @@ void ftCo_8009CB40(Fighter* fp, ssize_t bone_idx, bool arg2, s32 count)
                     temp_jobj = data->desc.lb_unk0.jobj;
                     HSD_JObjSetScale(temp_jobj, &data->desc.lb_unk0.scale);
                 }
-                msl_pose_invalidate_body(fp->parts[bone_id].joint);
-                msl_fighter_set_part_flag_b0(fp, bone_id, inverse_flag);
+                if (msl_fighter_part_flag_b0(fp, bone_id) != inverse_flag) {
+                    msl_pose_invalidate_body(fp->parts[bone_id].joint);
+                    msl_fighter_set_part_flag_b0(fp, bone_id, inverse_flag);
+                }
             } else {
                 if (flag != 0 && !msl_fighter_part_flag_b0(fp, bone_id)) {
                     data->desc.lb_unk0.unk_2C.x =
@@ -90,8 +92,10 @@ void ftCo_8009CB40(Fighter* fp, ssize_t bone_idx, bool arg2, s32 count)
                     temp_jobj = data->desc.lb_unk0.jobj;
                     HSD_JObjSetScale(temp_jobj, &data->desc.lb_unk0.scale);
                 }
-                msl_pose_invalidate_body(fp->parts[bone_id].joint);
-                msl_fighter_set_part_flag_b0(fp, bone_id, flag);
+                if (msl_fighter_part_flag_b0(fp, bone_id) != flag) {
+                    msl_pose_invalidate_body(fp->parts[bone_id].joint);
+                    msl_fighter_set_part_flag_b0(fp, bone_id, flag);
+                }
             }
             if (msl_fighter_part_flag_b0(fp, bone_id)) {
                 HSD_JObjClearFlags(var_r30, 0x20000U);
