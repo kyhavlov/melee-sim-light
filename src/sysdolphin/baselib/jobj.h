@@ -133,7 +133,7 @@ struct HSD_JObj {
     } u;
     MtxPtr envelopemtx;
     u32 id;
-    uint64_t msl_padding; // Three cache lines per joint.
+    int64_t msl_stage_next; // Three cache lines per joint.
 };
 #define MSL_POSE_DEFERRED (1U << 31)
 void msl_pose_demand(HSD_JObj*);

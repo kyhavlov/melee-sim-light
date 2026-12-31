@@ -863,6 +863,17 @@ struct UnkCostumeList {
     u8 numCostumes;
 };
 
+#ifdef MSL_CORE_HOSTED
+enum MslDrive {
+    MSL_DRIVE_NONE, MSL_DRIVE_AIR, MSL_DRIVE_JUMP, MSL_DRIVE_BRAKE,
+    MSL_DRIVE_REST, MSL_DRIVE_DASH, MSL_DRIVE_RUN, MSL_DRIVE_WALK
+};
+enum MslContact {
+    MSL_CONTACT_NONE, MSL_CONTACT_JUMP, MSL_CONTACT_FALL, MSL_CONTACT_ATTACK,
+    MSL_CONTACT_FOOT, MSL_CONTACT_EDGE, MSL_CONTACT_SLIDE, MSL_CONTACT_RUN
+};
+#endif
+
 struct MotionState {
     enum_t anim_id;
 
@@ -893,6 +904,9 @@ struct MotionState {
     HSD_GObjEvent phys_cb;
     HSD_GObjEvent coll_cb;
     HSD_GObjEvent cam_cb;
+#ifdef MSL_CORE_HOSTED
+    u8 msl_drive, msl_contact;
+#endif
 };
 
 // Motion-state tables initialize this union as one PPC source word. Decode
@@ -1191,6 +1205,11 @@ struct Fighter {
     /*    fp+C */ u8 player_id;
     /*   fp+10 */ FtMotionId motion_id;
     /*   fp+14 */ enum_t anim_id;
+#ifdef MSL_CORE_HOSTED
+    // Installed at the end of ChangeMotionState. A nested transition
+    // can leave the active program distinct from the current motion_id.
+    const MotionState* msl_action;
+#endif
     /*   fp+18 */ s32 x18;
     /*   fp+1C */ MotionState* x1C_actionStateList;
     /*   fp+20 */ MotionState* x20_actionStateList;
@@ -1609,11 +1628,15 @@ struct Fighter {
     /* fp+2190 */ HSD_GObjEvent grab_cb;
     /* fp+2194 */ HSD_GObjEvent x2194;
     /* fp+2198 */ HSD_GObjInteraction grabbed_cb;
+#ifndef MSL_CORE_HOSTED
     /* fp+219C */ HSD_GObjEvent input_cb;
+#endif
     /* fp+21A0 */ HSD_GObjEvent anim_cb;
     /* fp+21A4 */ HSD_GObjEvent phys_cb;
     /* fp+21A8 */ HSD_GObjEvent coll_cb;
+#ifndef MSL_CORE_HOSTED
     /* fp+21AC */ HSD_GObjEvent cam_cb;
+#endif
     /* fp+21B0 */ HSD_GObjEvent accessory1_cb;
     /* fp+21B4 */ HSD_GObjEvent accessory2_cb;
     /* fp+21B8 */ HSD_GObjEvent accessory3_cb;

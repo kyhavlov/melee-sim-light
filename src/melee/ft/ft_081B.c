@@ -23,6 +23,10 @@
 #include "ftCommon/forward.h"
 
 #include "ftCommon/ftCo_Fall.h"
+#ifdef MSL_CORE_HOSTED
+#include "ftCommon/ftCo_FallSpecial.h"
+#include "ftCommon/ftCo_LandingAir.h"
+#endif
 #include "ftCommon/ftCo_Landing.h"
 #include "ftCommon/ftCo_MissFoot.h"
 #include "ftCommon/ftCo_Ottotto.h"
@@ -1380,3 +1384,63 @@ void ft_80084DB0(Fighter_GObj* gobj)
     }
     ftCommon_8007D268(fp);
 }
+
+#ifdef MSL_CORE_HOSTED
+// The map pass publishes the sweep before any landing, fall, ledge or
+// wall response. A response is free to change the active motion.
+void msl_fighter_contact(Fighter* fp, enum MslContact mode)
+{
+    Fighter_GObj* g = fp->gobj;
+    CollData* c = &fp->coll_data;
+    c->last_pos = c->cur_pos;
+    c->cur_pos = fp->cur_pos;
+    bool hit;
+    switch (mode) {
+    case MSL_CONTACT_ATTACK:
+        hit = mpColl_800471F8(c);
+        fp->cur_pos = c->cur_pos;
+        if (!ft_80081A00(g) && hit)
+            ftCo_LandingAir_EnterWithLag(g);
+        return;
+    case MSL_CONTACT_JUMP:
+    case MSL_CONTACT_FALL:
+        if (fp->x2064_ledgeCooldown || fp->x2224_b2) {
+            hit = mpColl_80047AC8(c, ftCo_80096CC8, g);
+        } else {
+            mpCollSetFacingDir(c, fp->facing_dir < 0 ? -1 : 1);
+            hit = mpColl_80047E14(c, ftCo_80096CC8, g);
+        }
+        fp->cur_pos = c->cur_pos;
+        if (!ft_80081A00(g) && hit) {
+            ft_80082B1C(g);
+        } else if (!ftWallJump_8008169C(g) && !ftCliffCommon_80081298(g) &&
+                   mode == MSL_CONTACT_JUMP) {
+            ftCo_8009EF68(g);
+        }
+        return;
+    case MSL_CONTACT_EDGE:
+        if (fp->xF8_playerNudgeVel.x &&
+            fp->xF8_playerNudgeVel.x * fp->facing_dir < 0) {
+            hit = mpColl_8004B2DC(c);
+        } else {
+            c->lstick_x = fp->input.lstick.x;
+            mpCollSetFacingDir(c, ftGetFacingDirInt(fp));
+            hit = mpColl_8004B4B0(c);
+        }
+        break;
+    case MSL_CONTACT_SLIDE:
+        hit = mpColl_8004B2DC(c);
+        break;
+    default:
+        hit = mpColl_8004B108(c);
+        break;
+    }
+    fp->cur_pos = c->cur_pos;
+    if (hit) {
+        if (mode == MSL_CONTACT_RUN)
+            ftCo_8009EDA4(g);
+    } else if (mode != MSL_CONTACT_EDGE || !ftCo_8009A3C8(g)) {
+        ftCo_Fall_Enter(g);
+    }
+}
+#endif

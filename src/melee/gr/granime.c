@@ -1147,6 +1147,9 @@ void grAnime_801C7FF8(Ground_GObj* gobj, int arg1, int arg2, int arg3,
             grMaterial_801C8B68(jobj, 0);
             grAnime_801C7C1C(temp_r3, gr->map_id, arg1, arg2, arg3, 1, arg4,
                              arg5);
+#ifdef MSL_NATIVE_POSE
+            msl_stage_link(gobj);
+#endif
         }
     }
 }
@@ -1162,6 +1165,9 @@ void grAnime_801C8098(Ground_GObj* gobj, int arg1, int arg2, int arg3,
             grMaterial_801C8B68(jobj, 0);
             grAnime_801C7C1C(temp_r3, gr->map_id, arg1, arg2, arg3, 0, arg4,
                              arg5);
+#ifdef MSL_NATIVE_POSE
+            msl_stage_link(gobj);
+#endif
         }
     }
 }

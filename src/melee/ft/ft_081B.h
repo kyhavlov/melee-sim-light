@@ -12,6 +12,9 @@
 // TODO transitive include hack, should be included directly by dependers
 #include <melee/ft/ft_084E.h>
 
+#ifdef MSL_CORE_HOSTED
+void msl_fighter_contact(Fighter*, enum MslContact);
+#endif
 /* 081B38 */ void ft_80081B38(Fighter_GObj* gobj);
 /* 081C88 */ void ft_80081C88(Fighter_GObj* dst_gobj, float scl_y);
 /* 081D0C */ GroundOrAir ft_80081D0C(Fighter_GObj* gobj);

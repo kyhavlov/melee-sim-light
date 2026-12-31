@@ -111,13 +111,15 @@ static const char* symbol_name(const void* address, char* fallback, size_t fallb
 static void print_callbacks(const MslCoreMatch* match) {
   int priority;
   for (priority = 0; priority <= match->gobj.init_data.gproc_pri_max; ++priority) {
-    const HSD_GObjProc* proc = match->gobj.proc_heads[priority];
-    while (proc != NULL) {
-      char fallback[32];
-      printf("callback priority=%d classifier=%u owner_link=%u name=%s\n", priority,
-             proc->gobj->classifier, proc->gobj->p_link,
-             symbol_name((const void*)proc->on_invoke, fallback, sizeof(fallback)));
-      proc = proc->next;
+    for (int queue = 0; queue < 2; queue++) {
+      const HSD_GObjProc* proc = match->gobj.proc_heads[2 * priority + queue];
+      while (proc != NULL) {
+        char fallback[32];
+        printf("callback priority=%d classifier=%u owner_link=%u name=%s\n", priority,
+               proc->gobj->classifier, proc->gobj->p_link,
+               symbol_name((const void*)proc->on_invoke, fallback, sizeof(fallback)));
+        proc = proc->next;
+      }
     }
   }
 }

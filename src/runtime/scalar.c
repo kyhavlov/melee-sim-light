@@ -211,8 +211,6 @@ static const MslCoreStageSpec stage_specs[] = {
         { 60.0F, 10.0F, 0.0F }, { 20.0F, 10.0F, 0.0F } } },
 };
 
-static _Thread_local MslCoreMatch* bound_stage_match;
-
 static const MslCoreStageSpec* stage_spec(uint8_t external_id)
 {
     size_t i;
@@ -385,11 +383,6 @@ static CharacterKind source_character_kind(uint8_t external_id)
     }
 }
 
-static void bind_stage_match(MslCoreMatch* match)
-{
-    bound_stage_match = match;
-}
-
 // Ground_GetStageGObj is source-shaped but its retail allocator is a global
 // HSD heap. The hosted patch redirects only ownership: Ground bytes live in
 // the selected Match, while the source stage callbacks remain unchanged.
@@ -399,11 +392,11 @@ Ground* msl_core_stage_ground_alloc(void)
     int i;
 
     for (i = 0; i < MSL_CORE_STAGE_GROUND_CAPACITY; ++i) {
-        if (!bound_stage_match->stage_ground_used[i]) {
-            bound_stage_match->stage_ground_used[i] = 1;
-            memset(&bound_stage_match->stage_ground[i], 0,
-                   sizeof(bound_stage_match->stage_ground[i]));
-            return &bound_stage_match->stage_ground[i];
+        if (!msl_bound.match->stage_ground_used[i]) {
+            msl_bound.match->stage_ground_used[i] = 1;
+            memset(&msl_bound.match->stage_ground[i], 0,
+                   sizeof(msl_bound.match->stage_ground[i]));
+            return &msl_bound.match->stage_ground[i];
         }
     }
     return NULL;
@@ -414,8 +407,8 @@ void msl_core_stage_ground_free(void* ground)
     int i;
 
     for (i = 0; i < MSL_CORE_STAGE_GROUND_CAPACITY; ++i) {
-        if (ground == &bound_stage_match->stage_ground[i]) {
-            bound_stage_match->stage_ground_used[i] = 0;
+        if (ground == &msl_bound.match->stage_ground[i]) {
+            msl_bound.match->stage_ground_used[i] = 0;
             return;
         }
     }
@@ -423,12 +416,12 @@ void msl_core_stage_ground_free(void* ground)
 
 StageCallbacks* msl_core_stage_callbacks(void)
 {
-    return bound_stage_match->stage_data->callbacks;
+    return msl_bound.match->stage_data->callbacks;
 }
 
 StageData* msl_core_selected_stage_data(void)
 {
-    return bound_stage_match->stage_data;
+    return msl_bound.match->stage_data;
 }
 
 // Standard versus is never one of the three single-player modes selected by
@@ -442,7 +435,7 @@ bool gm_8016B3D8(void)
 
 enum_t Stage_80225194(void)
 {
-    return bound_stage_match->config.stage_id;
+    return msl_bound.match->config.stage_id;
 }
 
 static void configure_headless_ground_schedule(
@@ -1091,7 +1084,6 @@ static int match_construct(MslCoreMatch* match,
 #endif
     spec = stage_spec(match->config.stage_id);
     match->stage_data = spec->source;
-    bind_stage_match(match);
 #ifndef MSL_CORE_NATIVE
     // Costume models must outlive Match resets: the source loader caches
     // them in GameData's costume table. Preload under its memory binding
@@ -1142,7 +1134,6 @@ static int match_construct(MslCoreMatch* match,
         }
     }
     msl_core_bind_match(match);
-    bind_stage_match(match);
 #endif
     match->frame_id = match->config.frame_id;
 #ifdef MSL_WITH_EXTENSION
@@ -2423,21 +2414,11 @@ void msl_core_match_bind(MslCoreMatch* match)
     msl_camera_state_bind(&match->camera);
     msl_effect_projection_bind(&match->game_data->effects, &match->effects);
     msl_slippi_state_bind(&match->slippi);
-    bind_stage_match(match);
 }
 
-static void bind_scheduler_owners(MslCoreMatch* match)
-{
-    // Scheduler interleaving changes owners often, but the next-owner and
-    // invoke halves for a lane can be adjacent. The active Match is the
-    // authority for the complete owner bundle bound above, so avoid writing
-    // every TLS owner twice when that lane is already current.
-    if (msl_core_try_active_match() != match) {
-        msl_core_match_bind(match);
-    }
-}
-
-static int msl_prepare_window(bool first, MslCoreMatch* match,
+// The owner bundle stays bound through all phases. A packet suspension
+// switches the complete bundle before resuming the next match.
+int msl_core_match_step_prepare(bool first, MslCoreMatch* match,
                               const MslCoreInput* input, uint32_t frame_seed,
                               const MslCoreStageEvents* stage_events)
 {
@@ -2449,6 +2430,11 @@ static int msl_prepare_window(bool first, MslCoreMatch* match,
     }
     if (first)
         msl_core_match_bind(match);
+#ifdef MSL_WITH_EXTENSION
+    MslCoreInput executed = *input;
+    msl_extension_inputs(match, &executed);
+    input = &executed;
+#endif
     msl_slippi_stage_events_begin(stage_events);
 #ifdef MSL_WITH_EXTENSION
     msl_extension_begin_frame(match);
@@ -2512,55 +2498,6 @@ static int msl_prepare_window(bool first, MslCoreMatch* match,
     return 0;
 }
 
-int msl_core_match_step_prepare(MslCoreMatch* match, const MslCoreInput* input,
-                                uint32_t frame_seed,
-                                const MslCoreStageEvents* stage_events)
-{
-    return msl_prepare_window(true, match, input, frame_seed, stage_events);
-}
-
-void msl_core_match_scheduler_begin(MslCoreMatch* match)
-{
-    bind_scheduler_owners(match);
-    msl_hsd_gobj_run_procs_begin();
-}
-
-uint32_t msl_core_match_scheduler_priority_count(const MslCoreMatch* match)
-{
-    return (uint32_t) match->gobj.init_data.gproc_pri_max + 1;
-}
-
-void msl_core_match_scheduler_priority_begin(MslCoreMatch* match,
-                                             uint32_t priority)
-{
-    bind_scheduler_owners(match);
-    msl_hsd_gobj_run_procs_priority_begin((s32) priority);
-}
-
-HSD_GObjEvent msl_core_match_scheduler_next_owner(MslCoreMatch* match)
-{
-    bind_scheduler_owners(match);
-    return msl_hsd_gobj_run_procs_next_owner();
-}
-
-void msl_core_match_scheduler_invoke(MslCoreMatch* match)
-{
-    bind_scheduler_owners(match);
-    msl_hsd_gobj_run_procs_invoke();
-}
-
-HSD_GObjEvent msl_core_match_scheduler_invoke_owner(MslCoreMatch* match,
-                                                    HSD_GObjEvent owner)
-{
-    HSD_GObjEvent next;
-    bind_scheduler_owners(match);
-    do {
-        msl_hsd_gobj_run_procs_invoke();
-        next = msl_hsd_gobj_run_procs_next_owner();
-    } while (next == owner);
-    return next;
-}
-
 int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed,
                                const MslCoreStageEvents* stage_events)
 {
@@ -2571,7 +2508,6 @@ int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed,
     if (match == NULL) {
         return -1;
     }
-    bind_scheduler_owners(match);
     for (i = 0; i < match->config.num_players; ++i) {
         // Player_SwapTransformedStates keeps the active Sheik/Zelda half in
         // source entity slot zero. Refresh this convenience pointer after the
@@ -2732,14 +2668,8 @@ int msl_core_match_step_contiguous(bool first, MslCoreMatch* match,
 #ifdef MSL_SUBSYSTEM_PROFILE
     uint64_t started = msl_profile_cycles();
 #endif
-#ifdef MSL_WITH_EXTENSION
-    if (!match || !input) return -1;
-    MslCoreInput executed = *input;
-    msl_extension_inputs(match, &executed);
-    input = &executed;
-#endif
-    if (msl_prepare_window(first, match, input, frame_seed, stage_events) !=
-        0) {
+    if (msl_core_match_step_prepare(first, match, input, frame_seed,
+                                     stage_events) != 0) {
         return -1;
     }
 #ifdef MSL_SUBSYSTEM_PROFILE
@@ -2748,8 +2678,6 @@ int msl_core_match_step_contiguous(bool first, MslCoreMatch* match,
     started = msl_profile_cycles();
 #endif
     // Prepare has already published this Match's complete hosted context.
-    // Run the source scheduler directly so the scalar canonical path does not
-    // re-enter the cross-Match binding wrappers at every priority/proc seam.
     // refs/melee/src/sysdolphin/baselib/gobj.c::HSD_GObj_80390CFC
     HSD_GObj_80390CFC();
 #ifdef MSL_SUBSYSTEM_PROFILE

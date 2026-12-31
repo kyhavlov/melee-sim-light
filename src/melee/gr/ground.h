@@ -165,6 +165,9 @@ Ground_GObj* msl_ground_create_unregistered_actor(int map_id);
 /* 1C5AEC */ void Ground_801C5AEC(Vec3* v, Vec3*, Vec3*, Vec3*);
 #ifdef MSL_CORE_HOSTED
 void msl_ground_headless_epoch_proc(HSD_GObj* gobj);
+#ifdef MSL_NATIVE_POSE
+void msl_stage_link(HSD_GObj*);
+#endif
 void msl_ground_use_headless_epoch_proc(HSD_GObj* gobj);
 void msl_ground_remove_null_post_proc(HSD_GObj* gobj);
 void msl_ground_refresh_static_joint(int empty_map, int map_id, int joint_id);

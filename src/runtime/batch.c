@@ -3,6 +3,7 @@
 #include "runtime/observation.h"
 #include "runtime/savestate.h"
 #include "runtime/scalar.h"
+#include "runtime/secondary.h"
 #include "runtime/subsystem_profile.h"
 #include "runtime/viewer.h"
 
@@ -374,6 +375,163 @@ static MslResult reset_window_lane(const MslWindow* window, uint32_t i,
     return msl_batch_reset(&lane, window->configs + i, NULL, observation);
 }
 
+// One owner stays bound until the window completes or a secondary chain
+// needs the rest of a packet. A suspended lane still owns its current row.
+// Publish it immediately after the chain completes, before the next input.
+typedef struct MslFrameLane {
+    uint32_t index, frame;
+    bool reset;
+#ifdef MSL_CHAIN_SIMD
+    uint32_t frame_seed;
+    u64 mask;
+    bool suspended;
+    MslBindings owner;
+#endif
+} MslFrameLane;
+
+static inline __attribute__((always_inline)) MslCoreResult
+msl_run_lane(MslCoreBatch* batch, uint32_t frames, const MslInput* inputs,
+             const uint8_t* viewpoints, MslCoreObservation* observations,
+             MslCoreTerminal* terminals, MslFrameLane* lane,
+             const MslWindow* window, MslChainQueue* queue)
+{
+    uint32_t i = lane->index;
+    MslCoreMatch* match = batch->matches + i;
+    bool first = true;
+#ifdef MSL_CHAIN_SIMD
+    if (queue) {
+        msl_switch_to(&lane->owner);
+        if (!lane->suspended)
+            msl_core_match_bind(match);
+        first = false;
+    }
+#endif
+    if (lane->frame == 0 && window && window->fresh
+#ifdef MSL_CHAIN_SIMD
+        && !lane->suspended
+#endif
+    ) {
+        MslCoreTerminal initial;
+        msl_core_match_write_terminal(match, -1, &initial);
+        lane->reset = initial.done;
+    }
+    for (; lane->frame < frames; ++lane->frame) {
+        size_t row = (size_t) lane->frame * batch->match_count + i;
+        if (lane->frame + 1 < frames) {
+            size_t next = row + batch->match_count;
+            for (size_t j = 0; j < sizeof(*observations); j += 64)
+                __builtin_prefetch((char*)&observations[next] + j, 1, 3);
+            __builtin_prefetch(&terminals[next], 1, 3);
+            __builtin_prefetch(&inputs[next], 0, 3);
+        }
+        bool step = !lane->reset && (!window || !window->mask || window->mask[row]);
+        if (lane->reset) {
+            MslResult result = reset_window_lane(window, i, &observations[row]);
+            if (result != MSL_OK)
+                return (MslCoreResult) result;
+            first = true;
+        } else if (step) {
+            MslCoreInput input;
+#ifdef MSL_CHAIN_SIMD
+            if (queue) {
+                static const MslCoreStageEvents none = { 0 };
+                if (first) {
+                    msl_core_match_bind(match);
+                    first = false;
+                }
+                if (lane->suspended) {
+                    lane->suspended = false;
+                } else if (match_frozen(match)) {
+#ifdef MSL_WITH_EXTENSION
+                    msl_extension_frozen(match);
+#endif
+                    goto publish;
+                } else {
+                    msl_core_translate_input(&input, inputs + row);
+                    lane->frame_seed = match->random_seed;
+                    if (msl_core_match_step_prepare(false, match, &input,
+                                                     lane->frame_seed, &none))
+                        return MSL_CORE_INVALID_STATE;
+                    u64* mask = match->gobj.init_data.unk_2;
+                    lane->mask = mask ? *mask : 0;
+                    msl_run_gameplay(&match->gobj, lane->mask);
+                    unsigned before = queue->count;
+                    msl_chain_stage(&match->gobj, lane->mask, queue);
+                    if (queue->count != before) {
+                        lane->suspended = true;
+                        return MSL_CORE_OK;
+                    }
+                }
+                msl_run_secondary(&match->gobj, lane->mask);
+                if (msl_core_match_step_finish(match, lane->frame_seed, &none))
+                    return MSL_CORE_INVALID_STATE;
+            } else
+#endif
+            {
+                msl_core_translate_input(&input, inputs + row);
+                if (msl_step_running_match(first, match, &input))
+                    return MSL_CORE_INVALID_STATE;
+                first = false;
+            }
+        }
+#ifdef MSL_CHAIN_SIMD
+    publish:
+#endif
+        if (!lane->reset && msl_core_match_write_observation(
+                match, viewpoints[i], observations + row))
+            return MSL_CORE_INVALID_STATE;
+        msl_core_match_write_terminal(match, -1, terminals + row);
+#ifdef MSL_WITH_EXTENSION
+        if (window && window->extension_output)
+            msl_extension_publish(match, window->extension_output, row, step);
+#endif
+        if (window && window->fresh) {
+            window->fresh[row] = lane->reset;
+            lane->reset = terminals[row].done;
+        }
+    }
+    return MSL_CORE_OK;
+}
+
+#ifdef MSL_CHAIN_SIMD
+enum { MSL_TILE = 6 };
+
+static bool msl_has_solver(const MslCoreMatch* match)
+{
+    for (int i = 0; i < match->config.num_players; ++i) {
+        if (match->config.players[i].char_id == MSL_CHARACTER_FOX)
+            return true;
+    }
+    return false;
+}
+
+static MslCoreResult
+msl_simulate_tile(MslCoreBatch* batch, uint32_t frames, const MslInput* inputs,
+                  const uint8_t* viewpoints, MslCoreObservation* observations,
+                  MslCoreTerminal* terminals, MslFrameLane* lanes,
+                  unsigned width, const MslWindow* window)
+{
+    uintptr_t parent __attribute__((cleanup(msl_context_leave))) =
+        (uintptr_t) &msl_bound;
+    for (;;) {
+        MslChainQueue queue;
+        queue.count = 0;
+        for (unsigned j = 0; j < width; ++j) {
+            if (lanes[j].frame < frames) {
+                MslCoreResult result = msl_run_lane(
+                    batch, frames, inputs, viewpoints, observations,
+                    terminals, lanes + j, window, &queue);
+                if (result != MSL_CORE_OK)
+                    return result;
+            }
+        }
+        if (!queue.count)
+            return MSL_CORE_OK;
+        msl_chain_solve(&queue);
+    }
+}
+#endif
+
 MslCoreResult msl_core_batch_step_window(
     MslCoreBatch* batch, uint32_t frame_count, const MslInput* inputs,
     const uint8_t* viewpoints, MslCoreObservation* observations,
@@ -392,63 +550,51 @@ MslCoreResult msl_core_batch_step_window(
             return MSL_CORE_INVALID_ARGUMENT;
         }
     }
-    // Inputs are known in advance. Finish each independent match's
-    // window while its state is resident, publishing every intermediate
-    // frame before any subsequent callback can change it.
+#ifdef MSL_CHAIN_SIMD
+    MslFrameLane lanes[MSL_TILE];
+    unsigned used = 0;
+#endif
     for (uint32_t i = 0; i < batch->match_count; ++i) {
 #ifdef MSL_WITH_EXTENSION
-        if (window && window->lanes && !window->lanes[i]) {
+        if (window && window->lanes && !window->lanes[i])
             continue;
-        }
 #endif
-        MslCoreMatch* match = &batch->matches[i];
-        bool first = true;
-        bool reset = false;
-        if (window && window->fresh) {
-            MslCoreTerminal initial;
-            msl_core_match_write_terminal(match, -1, &initial);
-            reset = initial.done;
-        }
-        for (uint32_t t = 0; t < frame_count; ++t) {
-            size_t row = (size_t) t * batch->match_count + i;
-            MslCoreInput input;
-            if (t + 1 < frame_count) {
-                size_t next = row + batch->match_count;
-                for (size_t j = 0; j < sizeof(*observations); j += 64)
-                    __builtin_prefetch((char*)&observations[next] + j, 1, 3);
-                __builtin_prefetch(&terminals[next], 1, 3);
-                __builtin_prefetch(&inputs[next], 0, 3);
-            }
-            bool step = !reset && (!window || !window->mask || window->mask[row]);
-            if (reset) {
-                MslResult result = reset_window_lane(window, i, &observations[row]);
-                if (result != MSL_OK) {
-                    return (MslCoreResult) result;
-                }
-                first = true;
-            } else if (step) {
-                msl_core_translate_input(&input, &inputs[row]);
-                if (msl_step_running_match(first, match, &input) != 0) {
-                    return MSL_CORE_INVALID_STATE;
-                }
-                first = false;
-            }
-            if (!reset && msl_core_match_write_observation(
-                              match, viewpoints[i], &observations[row]) != 0) {
-                return MSL_CORE_INVALID_STATE;
-            }
-            msl_core_match_write_terminal(match, -1, &terminals[row]);
-#ifdef MSL_WITH_EXTENSION
-            if (window && window->extension_output) {
-                msl_extension_publish(match, window->extension_output, row, step);
-            }
+        MslCoreResult result;
+#ifdef MSL_CHAIN_SIMD
+        if (batch->match_count >= MSL_TILE && frame_count > 1 &&
+            msl_has_solver(batch->matches + i))
+        {
+            MslFrameLane* lane = &lanes[used++];
+            lane->index = i;
+            lane->frame = 0;
+            lane->suspended = false;
+            lane->reset = false;
+            if (used < MSL_TILE)
+                continue;
+            result = msl_simulate_tile(batch, frame_count, inputs, viewpoints,
+                                       observations, terminals, lanes, used, window);
+            used = 0;
+        } else
 #endif
-            if (window && window->fresh) {
-                window->fresh[row] = reset;
-                reset = terminals[row].done;
-            }
+        {
+            MslFrameLane lane;
+            lane.index = i;
+            lane.frame = 0;
+            lane.reset = false;
+#ifdef MSL_CHAIN_SIMD
+            lane.suspended = false;
+#endif
+            result = msl_run_lane(batch, frame_count, inputs, viewpoints,
+                                  observations, terminals, &lane, window, NULL);
         }
+        if (result != MSL_CORE_OK)
+            return result;
     }
+#ifdef MSL_CHAIN_SIMD
+    if (used)
+        return msl_simulate_tile(batch, frame_count, inputs, viewpoints,
+                                 observations, terminals, lanes, used, window);
+#endif
     return MSL_CORE_OK;
 }
 

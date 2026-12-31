@@ -52,6 +52,16 @@
 #include <platform/memory.h>
 #endif
 
+#ifdef MSL_CORE_HOSTED
+#include "runtime/secondary.h"
+#endif
+#ifdef MSL_CHAIN_SIMD
+#include "runtime/scalar.h"
+#include <melee/ft/types.h>
+#include <melee/ft/fighter.h>
+#include <melee/ft/ftcoll.h>
+#endif
+
 typedef bool (*lb_803BA248_fn)(ColorOverlay*);
 
 // This is lb's view of the caller's collider records (Fighter_x1670_t /
@@ -609,17 +619,15 @@ static u32 msl_load_acos_cutoff(const float* storage)
 #endif
 #endif
 
-void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
-                 float pos_y, bool use_floor_fn, Fighter_Part part,
-                 int first_active, bool ground_check)
+// Both solvers perform the source collision and floor queries in link
+// order. The absolute position has already been published to unk_2C.
+static void msl_link_contact(struct DynamicsData* cur, void* colliders_raw,
+                             int num_colliders, float pos_y, bool use_floor_fn,
+                             bool ground_check, int* grounded, Vec3* result)
 {
-    u8 _padA[152];
-    Mtx parent_mtx, temp_mtx, bone_mtx, constrained_mtx, trans_mtx, scale_mtx;
-    Vec3 natural_dir, current_dir, link_dir;
-    Vec3 cross_vec, local_axis;
-    Vec3 gnd_norm;
-    Quaternion angle_quat, euler_quat, result_quat;
-    Quaternion euler_angles;
+    int on_ground = *grounded;
+    Vec3 link_dir = *result, gnd_norm, cross_vec;
+    struct lb_Collider* collider;
     Vec3 collision_point;
     Vec3 floor_point, floor_normal;
     int line_id;
@@ -631,10 +639,221 @@ void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
     Vec3 floor_cross2;
     s32 sp8;
 
+    /* Collider avoidance */
+    if (num_colliders != 0) {
+        lbVector_Normalize(&link_dir);
+        collider = (struct lb_Collider*) colliders_raw;
+        {
+            s32 ci;
+            for (ci = 0; ci < num_colliders; ci++) {
+                Vec3 coll_dir;
+                f32 bone_len = cur->desc.lb_unk0.unk_48;
+                Vec3 next_bone_pos;
+                // GALE01 0x80010AE4-0x80010B0C fmadds
+                next_bone_pos.x = __fmadds(link_dir.x, bone_len,
+                                           cur->desc.lb_unk0.unk_2C.x);
+                next_bone_pos.y = __fmadds(link_dir.y, bone_len,
+                                           cur->desc.lb_unk0.unk_2C.y);
+                next_bone_pos.z = __fmadds(link_dir.z, bone_len,
+                                           cur->desc.lb_unk0.unk_2C.z);
+
+                coll_dir.x =
+                    collider->position.x - cur->desc.lb_unk0.unk_2C.x;
+                coll_dir.y =
+                    collider->position.y - cur->desc.lb_unk0.unk_2C.y;
+                coll_dir.z =
+                    collider->position.z - cur->desc.lb_unk0.unk_2C.z;
+
+                {
+                    f32 coll_dist = coll_dir.z * coll_dir.z +
+                                    (coll_dir.x * coll_dir.x +
+                                     coll_dir.y * coll_dir.y);
+                    if (coll_dist > 0.0f) {
+                        coll_dist = sqrtf(coll_dist);
+                    }
+
+                    if (coll_dist > collider->radius &&
+                        lbColl_80005C44(
+                            &cur->desc.lb_unk0.unk_2C, &next_bone_pos,
+                            &collider->position, &collision_point,
+                            0.1f, collider->radius) != 0)
+                    {
+                        f32 coll_angle =
+                            lbVector_Angle(&coll_dir, &link_dir);
+                        if (0.0 != coll_angle) {
+                            f32 adj_radius =
+                                (f32) (0.1 + (f64) collider->radius);
+                            // GALE01 0x80010C04 fmsubs
+                            f32 side_sq =
+                                __fmsubs(coll_dist, coll_dist,
+                                         adj_radius * adj_radius);
+                            if (side_sq > 0.0f) {
+                                side_sq = sqrtf(side_sq);
+                            }
+                            {
+                                f32 avoidance_angle =
+                                    atan2f(adj_radius, side_sq);
+                                avoidance_angle = ABS(avoidance_angle);
+                                avoidance_angle -= coll_angle;
+                                if (avoidance_angle > 0.0) {
+                                    PSVECCrossProduct(&coll_dir,
+                                                      &link_dir,
+                                                      &cross_vec);
+                                    lbVector_Normalize(&cross_vec);
+                                    lbVector_RotateAboutUnitAxis(
+                                        &link_dir, &cross_vec,
+                                        avoidance_angle);
+                                }
+                            }
+                        }
+                    }
+                }
+                collider++;
+            }
+        }
+    }
+
+    /* Ground collision */
+    if (ground_check != 0) {
+        if (on_ground != 0) {
+            gnd_norm = lb_803B7280.v1;
+            lbVector_Normalize(&link_dir);
+            {
+                f32 bone_len = cur->desc.lb_unk0.unk_48;
+                // GALE01 0x80010CF8/0x80010CFC fmadds
+                f32 end_x = __fmadds(link_dir.x, bone_len,
+                                     cur->desc.lb_unk0.unk_2C.x);
+                f32 end_y = __fmadds(link_dir.y, bone_len,
+                                     cur->desc.lb_unk0.unk_2C.y);
+                s32 floor_hit;
+                if (use_floor_fn != 0) {
+                    floor_hit = lb_800103D8(
+                        &floor_point, end_x, (f32) (1.0 + (f64) end_y),
+                        end_x, (f32) ((f64) end_y - 1.0), pos_y);
+                } else {
+                    sp8 = 0;
+                    floor_hit = mpCheckFloor(
+                        end_x, (f32) (1.0 + (f64) end_y), end_x,
+                        (f32) ((f64) end_y - 1.0), 0.1f, &floor_point,
+                        &line_id, &floor_flags, &floor_normal, -1, -1,
+                        -1, NULL, NULL);
+                }
+                PSVECCrossProduct(&gnd_norm, &link_dir, &floor_cross);
+                lbVector_Normalize(&floor_cross);
+                lbVector_RotateAboutUnitAxis(&gnd_norm, &floor_cross,
+                                             1.5707964f);
+                link_dir = gnd_norm;
+                if (floor_hit != 0) {
+                    on_ground = 1;
+                } else {
+                    on_ground = 0;
+                }
+            }
+        } else {
+            gnd_norm = lb_803B7280.v2;
+            lbVector_Normalize(&link_dir);
+            {
+                s32 floor_hit2;
+                if (use_floor_fn != 0) {
+                    floor_hit2 = lb_800103D8(
+                        &floor_point2, cur->desc.lb_unk0.unk_2C.x,
+                        (f32) (1.0 + (f64) cur->desc.lb_unk0.unk_2C.y),
+                        cur->desc.lb_unk0.unk_2C.x,
+                        cur->desc.lb_unk0.unk_2C.y, pos_y);
+                } else {
+                    sp8 = 0;
+                    floor_hit2 = mpCheckFloor(
+                        cur->desc.lb_unk0.unk_2C.x,
+                        (f32) (1.0 + (f64) cur->desc.lb_unk0.unk_2C.y),
+                        cur->desc.lb_unk0.unk_2C.x,
+                        cur->desc.lb_unk0.unk_2C.y, 0.1f,
+                        &floor_point2, &line_id2, &floor_flags2,
+                        &floor_normal2, -1, -1, -1, NULL, NULL);
+                }
+                if (floor_hit2 != 0) {
+                    PSVECCrossProduct(&gnd_norm, &link_dir,
+                                      &floor_cross2);
+                    lbVector_Normalize(&floor_cross2);
+                    lbVector_RotateAboutUnitAxis(
+                        &gnd_norm, &floor_cross2, 1.5707964f);
+                    on_ground = 1;
+                    link_dir = gnd_norm;
+                } else {
+                    f32 bone_len = cur->desc.lb_unk0.unk_48;
+                    // GALE01 0x80010EC4/0x80010EC8 fmadds
+                    f32 end_x2 = __fmadds(link_dir.x, bone_len,
+                                          cur->desc.lb_unk0.unk_2C.x);
+                    f32 end_y2 = __fmadds(link_dir.y, bone_len,
+                                          cur->desc.lb_unk0.unk_2C.y);
+                    s32 floor_hit3;
+                    if (use_floor_fn != 0) {
+                        floor_hit3 = lb_800103D8(
+                            &floor_point2, cur->desc.lb_unk0.unk_2C.x,
+                            cur->desc.lb_unk0.unk_2C.y, end_x2, end_y2,
+                            pos_y);
+                    } else {
+                        sp8 = 0;
+                        floor_hit3 = mpCheckFloor(
+                            cur->desc.lb_unk0.unk_2C.x,
+                            cur->desc.lb_unk0.unk_2C.y, end_x2, end_y2,
+                            0.1f, &floor_point2, &line_id2,
+                            &floor_flags2, &floor_normal2, -1, -1, -1,
+                            NULL, NULL);
+                    }
+                    if (floor_hit3 != 0) {
+                        f32 height_diff = cur->desc.lb_unk0.unk_2C.y -
+                                          floor_point2.y;
+                        f32 horiz_sq;
+                        if (height_diff < 0.0f) {
+                            height_diff = -height_diff;
+                        }
+                        // GALE01 0x80010F3C fnmsubs
+                        horiz_sq = __fnmsubs(height_diff, height_diff,
+                                             bone_len * bone_len);
+                        if (horiz_sq > 0.0f) {
+                            horiz_sq = sqrtf(horiz_sq);
+                        }
+                        {
+                            f32 ground_angle =
+                                atan2f(horiz_sq, height_diff);
+                            if (ground_angle < 0.0f) {
+                                ground_angle = -ground_angle;
+                            }
+                            PSVECCrossProduct(&gnd_norm, &link_dir,
+                                              &floor_cross2);
+                            lbVector_Normalize(&floor_cross2);
+                            lbVector_RotateAboutUnitAxis(&gnd_norm,
+                                                         &floor_cross2,
+                                                         ground_angle);
+                            on_ground = 1;
+                            link_dir = gnd_norm;
+                        }
+                    } else {
+                        on_ground = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    *grounded = on_ground;
+    *result = link_dir;
+}
+
+void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
+                 float pos_y, bool use_floor_fn, Fighter_Part part,
+                 int first_active, bool ground_check)
+{
+    u8 _padA[152];
+    Mtx parent_mtx, temp_mtx, bone_mtx, constrained_mtx, trans_mtx, scale_mtx;
+    Vec3 natural_dir, current_dir, link_dir;
+    Vec3 cross_vec, local_axis;
+    Quaternion angle_quat, euler_quat, result_quat;
+    Quaternion euler_angles;
+
     struct DynamicsData* cur;
     HSD_JObj* jobj;
     HSD_JObj* parent_jobj;
-    struct lb_Collider* collider;
     s32 on_ground;
     s32 idx;
     s32 skip_count;
@@ -896,202 +1115,8 @@ void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
                 }
             }
 
-            /* Collider avoidance */
-            if (num_colliders != 0) {
-                lbVector_Normalize(&link_dir);
-                collider = (struct lb_Collider*) colliders_raw;
-                {
-                    s32 ci;
-                    for (ci = 0; ci < num_colliders; ci++) {
-                        Vec3 coll_dir;
-                        f32 bone_len = cur->desc.lb_unk0.unk_48;
-                        Vec3 next_bone_pos;
-                        // GALE01 0x80010AE4-0x80010B0C fmadds
-                        next_bone_pos.x = __fmadds(link_dir.x, bone_len,
-                                                   cur->desc.lb_unk0.unk_2C.x);
-                        next_bone_pos.y = __fmadds(link_dir.y, bone_len,
-                                                   cur->desc.lb_unk0.unk_2C.y);
-                        next_bone_pos.z = __fmadds(link_dir.z, bone_len,
-                                                   cur->desc.lb_unk0.unk_2C.z);
-
-                        coll_dir.x =
-                            collider->position.x - cur->desc.lb_unk0.unk_2C.x;
-                        coll_dir.y =
-                            collider->position.y - cur->desc.lb_unk0.unk_2C.y;
-                        coll_dir.z =
-                            collider->position.z - cur->desc.lb_unk0.unk_2C.z;
-
-                        {
-                            f32 coll_dist = coll_dir.z * coll_dir.z +
-                                            (coll_dir.x * coll_dir.x +
-                                             coll_dir.y * coll_dir.y);
-                            if (coll_dist > 0.0f) {
-                                coll_dist = sqrtf(coll_dist);
-                            }
-
-                            if (coll_dist > collider->radius &&
-                                lbColl_80005C44(
-                                    &cur->desc.lb_unk0.unk_2C, &next_bone_pos,
-                                    &collider->position, &collision_point,
-                                    0.1f, collider->radius) != 0)
-                            {
-                                f32 coll_angle =
-                                    lbVector_Angle(&coll_dir, &link_dir);
-                                if (0.0 != coll_angle) {
-                                    f32 adj_radius =
-                                        (f32) (0.1 + (f64) collider->radius);
-                                    // GALE01 0x80010C04 fmsubs
-                                    f32 side_sq =
-                                        __fmsubs(coll_dist, coll_dist,
-                                                 adj_radius * adj_radius);
-                                    if (side_sq > 0.0f) {
-                                        side_sq = sqrtf(side_sq);
-                                    }
-                                    {
-                                        f32 avoidance_angle =
-                                            atan2f(adj_radius, side_sq);
-                                        avoidance_angle = ABS(avoidance_angle);
-                                        avoidance_angle -= coll_angle;
-                                        if (avoidance_angle > 0.0) {
-                                            PSVECCrossProduct(&coll_dir,
-                                                              &link_dir,
-                                                              &cross_vec);
-                                            lbVector_Normalize(&cross_vec);
-                                            lbVector_RotateAboutUnitAxis(
-                                                &link_dir, &cross_vec,
-                                                avoidance_angle);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        collider++;
-                    }
-                }
-            }
-
-            /* Ground collision */
-            if (ground_check != 0) {
-                if (on_ground != 0) {
-                    gnd_norm = lb_803B7280.v1;
-                    lbVector_Normalize(&link_dir);
-                    {
-                        f32 bone_len = cur->desc.lb_unk0.unk_48;
-                        // GALE01 0x80010CF8/0x80010CFC fmadds
-                        f32 end_x = __fmadds(link_dir.x, bone_len,
-                                             cur->desc.lb_unk0.unk_2C.x);
-                        f32 end_y = __fmadds(link_dir.y, bone_len,
-                                             cur->desc.lb_unk0.unk_2C.y);
-                        s32 floor_hit;
-                        if (use_floor_fn != 0) {
-                            floor_hit = lb_800103D8(
-                                &floor_point, end_x, (f32) (1.0 + (f64) end_y),
-                                end_x, (f32) ((f64) end_y - 1.0), pos_y);
-                        } else {
-                            sp8 = 0;
-                            floor_hit = mpCheckFloor(
-                                end_x, (f32) (1.0 + (f64) end_y), end_x,
-                                (f32) ((f64) end_y - 1.0), 0.1f, &floor_point,
-                                &line_id, &floor_flags, &floor_normal, -1, -1,
-                                -1, NULL, NULL);
-                        }
-                        PSVECCrossProduct(&gnd_norm, &link_dir, &floor_cross);
-                        lbVector_Normalize(&floor_cross);
-                        lbVector_RotateAboutUnitAxis(&gnd_norm, &floor_cross,
-                                                     1.5707964f);
-                        link_dir = gnd_norm;
-                        if (floor_hit != 0) {
-                            on_ground = 1;
-                        } else {
-                            on_ground = 0;
-                        }
-                    }
-                } else {
-                    gnd_norm = lb_803B7280.v2;
-                    lbVector_Normalize(&link_dir);
-                    {
-                        s32 floor_hit2;
-                        if (use_floor_fn != 0) {
-                            floor_hit2 = lb_800103D8(
-                                &floor_point2, cur->desc.lb_unk0.unk_2C.x,
-                                (f32) (1.0 + (f64) cur->desc.lb_unk0.unk_2C.y),
-                                cur->desc.lb_unk0.unk_2C.x,
-                                cur->desc.lb_unk0.unk_2C.y, pos_y);
-                        } else {
-                            sp8 = 0;
-                            floor_hit2 = mpCheckFloor(
-                                cur->desc.lb_unk0.unk_2C.x,
-                                (f32) (1.0 + (f64) cur->desc.lb_unk0.unk_2C.y),
-                                cur->desc.lb_unk0.unk_2C.x,
-                                cur->desc.lb_unk0.unk_2C.y, 0.1f,
-                                &floor_point2, &line_id2, &floor_flags2,
-                                &floor_normal2, -1, -1, -1, NULL, NULL);
-                        }
-                        if (floor_hit2 != 0) {
-                            PSVECCrossProduct(&gnd_norm, &link_dir,
-                                              &floor_cross2);
-                            lbVector_Normalize(&floor_cross2);
-                            lbVector_RotateAboutUnitAxis(
-                                &gnd_norm, &floor_cross2, 1.5707964f);
-                            on_ground = 1;
-                            link_dir = gnd_norm;
-                        } else {
-                            f32 bone_len = cur->desc.lb_unk0.unk_48;
-                            // GALE01 0x80010EC4/0x80010EC8 fmadds
-                            f32 end_x2 = __fmadds(link_dir.x, bone_len,
-                                                  cur->desc.lb_unk0.unk_2C.x);
-                            f32 end_y2 = __fmadds(link_dir.y, bone_len,
-                                                  cur->desc.lb_unk0.unk_2C.y);
-                            s32 floor_hit3;
-                            if (use_floor_fn != 0) {
-                                floor_hit3 = lb_800103D8(
-                                    &floor_point2, cur->desc.lb_unk0.unk_2C.x,
-                                    cur->desc.lb_unk0.unk_2C.y, end_x2, end_y2,
-                                    pos_y);
-                            } else {
-                                sp8 = 0;
-                                floor_hit3 = mpCheckFloor(
-                                    cur->desc.lb_unk0.unk_2C.x,
-                                    cur->desc.lb_unk0.unk_2C.y, end_x2, end_y2,
-                                    0.1f, &floor_point2, &line_id2,
-                                    &floor_flags2, &floor_normal2, -1, -1, -1,
-                                    NULL, NULL);
-                            }
-                            if (floor_hit3 != 0) {
-                                f32 height_diff = cur->desc.lb_unk0.unk_2C.y -
-                                                  floor_point2.y;
-                                f32 horiz_sq;
-                                if (height_diff < 0.0f) {
-                                    height_diff = -height_diff;
-                                }
-                                // GALE01 0x80010F3C fnmsubs
-                                horiz_sq = __fnmsubs(height_diff, height_diff,
-                                                     bone_len * bone_len);
-                                if (horiz_sq > 0.0f) {
-                                    horiz_sq = sqrtf(horiz_sq);
-                                }
-                                {
-                                    f32 ground_angle =
-                                        atan2f(horiz_sq, height_diff);
-                                    if (ground_angle < 0.0f) {
-                                        ground_angle = -ground_angle;
-                                    }
-                                    PSVECCrossProduct(&gnd_norm, &link_dir,
-                                                      &floor_cross2);
-                                    lbVector_Normalize(&floor_cross2);
-                                    lbVector_RotateAboutUnitAxis(&gnd_norm,
-                                                                 &floor_cross2,
-                                                                 ground_angle);
-                                    on_ground = 1;
-                                    link_dir = gnd_norm;
-                                }
-                            } else {
-                                on_ground = 0;
-                            }
-                        }
-                    }
-                }
-            }
+            msl_link_contact(cur, colliders_raw, num_colliders, pos_y,
+                             use_floor_fn, ground_check, &on_ground, &link_dir);
 
             /* Compute angular difference and rotation axis */
             angle_diff = lbVector_Angle(&current_dir, &link_dir);
@@ -2584,3 +2609,404 @@ bool lb_800149E0(Mtx arg0, u32 arg1)
     }
     return false;
 }
+
+#ifdef MSL_CHAIN_SIMD
+// ftCo_8009DD94, Fox's single chain. The fast solver requires full
+// influence, no external forces and a single angular constraint. All
+// other cases run the scalar phase before the scheduler can move on.
+void msl_chain_actor(HSD_GObj* g, MslChainQueue* q)
+{
+    Fighter* fp = g->user_data;
+    if (fp->x221F_b3 || fp->x2219_b5)
+        return;
+    if (fp->kind != FTKIND_FOX || fp->dynamics_num != 1 || q->count >= 16)
+        goto single;
+
+    if (lb_804D63B0 || lb_804D63B8)
+        goto single;
+    BoneDynamicsDesc* dyn = fp->dynamic_bone_sets;
+    DynamicsDesc* desc = &dyn->dyn_desc;
+    if (!desc->data || dyn->bone_id > 255) {
+        goto single;
+    }
+    struct DynamicsData* x = desc->data;
+    for (int i = 0; i < dyn->bone_id; i++)
+        x = x->next;
+    int n = 0;
+    for (struct DynamicsData* j = x; j->next; j = j->next) {
+        if (j->desc.lb_unk0.unk_4C * desc->pos.x < 1.0 ||
+            j->desc.lb_unk0.unk_50 > 0 || j->desc.lb_unk0.unk_54 != -1)
+            goto single;
+        n++;
+    }
+
+    if (n != 3)
+        goto single;
+    ftColl_8007AF60(g);
+    MslChain* job = &q->jobs[q->count++];
+    job->owner = &msl_bound;
+    job->first = x;
+    job->colliders = (void*)&fp->x1670;
+    job->ncol = fp->x166C;
+    job->ground = fp->ground_or_air == GA_Ground && fp->x34_scale.y == 1;
+    job->use_floor = fp->x2228_b1;
+    job->y = fp->cur_pos.y;
+    HSD_JObj* parent = x->desc.lb_unk0.jobj->parent;
+    HSD_JObjSetMtxDirty(parent);
+    HSD_JObjSetupMatrix(parent);
+    memcpy(job->parent, parent->mtx, sizeof(Mtx));
+    for (struct DynamicsData* j = x; j->next; j = j->next)
+        msl_rotation_owner(j->desc.lb_unk0.jobj);
+    return;
+single:
+    Fighter_8006D9AC(g);
+}
+
+#define MSL_FMA _mm512_fmadd_ps
+#define MSL_FMS _mm512_fmsub_ps
+#define MSL_SPLAT _mm512_set1_ps
+#define MSL_SQRT _mm512_sqrt_ps
+#define MSL_LT(a, b) _mm512_cmp_ps_mask((a), (b), _CMP_LT_OQ)
+#define MSL_SELECT _mm512_mask_blend_ps
+// Keep atan2f signed zero behavior while evaluating the quadrant
+// reduction for each link in the packet.
+static __m512 msl_vatan2(__m512 y, __m512 x)
+{
+    __m512 pi = MSL_SPLAT((float)M_PI), half = MSL_SPLAT((float)M_PI_2);
+    __m512 base = msl_packet_atan(y / x);
+    __mmask16 sy = _mm512_movepi32_mask(_mm512_castps_si512(y));
+    __m512 flip = MSL_SELECT(sy, pi + base, base - pi);
+    return MSL_SELECT(_mm512_cmp_ps_mask(x, MSL_SPLAT(0), _CMP_EQ_OQ),
+                      MSL_SELECT(MSL_LT(x, MSL_SPLAT(0)), base, flip),
+                      MSL_SELECT(sy, half, -half));
+}
+typedef struct {
+    __m512 x, y, z;
+} MslVector3;
+typedef struct {
+    MslVector3 x, y, z;
+} MslColumns;
+// Apply the axis-angle correction in local space, compose quaternions,
+// then recover Euler angles with the source singularity threshold.
+static inline MslVector3 msl_correct(MslVector3 axis, __m512 angle,
+                                     MslVector3 rot)
+{
+    __m512 one = MSL_SPLAT(1.f), half = MSL_SPLAT(.5f), a = angle, u = axis.x,
+           v = axis.y, t = axis.z;
+    __m512 sinA, cosA;
+    __m512 norm = MSL_SQRT(u * u + v * v + t * t), rinv = one / norm;
+    msl_sincosf_vector(half * a, &sinA, &cosA);
+    __m512 px = sinA * (rinv * u), py = sinA * (rinv * v),
+           pz = sinA * (rinv * t), pw = cosA;
+    __m512 sx, cx, sy, cy, sz, cz;
+    msl_sincosf_vector(half * rot.x, &sx, &cx);
+    msl_sincosf_vector(half * rot.y, &sy, &cy);
+    msl_sincosf_vector(half * rot.z, &sz, &cz);
+    __m512 ss = sy * sz, cc = cy * cz;
+    __m512 qw = MSL_FMA(cx, cc, sx * ss), qx = MSL_FMS(sx, cc, cx * ss),
+           qy = MSL_FMA(cz, cx * sy, sz * (sx * cy)),
+           qz = MSL_FMS(sz, cx * cy, cz * (sx * sy));
+    __m512 x = MSL_FMA(qw, px, pw * qx) + MSL_FMS(py, qz, qy * pz);
+    __m512 y = MSL_FMA(qw, py, pw * qy) + MSL_FMS(qx, pz, px * qz);
+    __m512 z = MSL_FMA(qw, pz, pw * qz) + MSL_FMS(px, qy, qx * py);
+    __m512 r = MSL_FMS(pw, qw, MSL_FMA(pz, qz, MSL_FMA(px, qx, py * qy)));
+    __m512 xx = x * x, yy = y * y, zz = z * z, zzxx = MSL_FMA(z, z, xx),
+           n = zzxx + MSL_FMA(r, r, yy);
+    __m512 est = msl_fres_vector(n);
+    __m512 scale = est * MSL_FMA(-n, est, MSL_SPLAT(2)) * MSL_SPLAT(2);
+    __m512 yw = y * r, xw = x * r, yzxw = MSL_FMA(y, z, xw);
+    __m512 m00 = MSL_FMA(-(zz + yy), scale, one),
+           m10 = MSL_FMA(x, y, z * r) * scale, m11 = MSL_FMA(-zzxx, scale, one);
+    __m512 m12 = MSL_FMA(MSL_SPLAT(-2), xw, yzxw) * scale,
+           m20 = MSL_FMA(MSL_SPLAT(-2), yw, MSL_FMA(x, z, yw)) * scale,
+           m21 = yzxw * scale, m22 = MSL_FMA(-(xx + yy), scale, one);
+    __m512 len = MSL_SQRT(m00 * m00 + m10 * m10);
+    __mmask16 bad = _mm512_cmp_ps_mask(len, MSL_SPLAT(1e-5f), _CMP_LE_OQ);
+    __m512 rx = msl_vatan2(MSL_SELECT(bad, m21, -m12),
+                           MSL_SELECT(bad, m22, m11)),
+           ry = msl_vatan2(-m20, len),
+           rz = MSL_SELECT(bad, msl_vatan2(m10, m00), MSL_SPLAT(0));
+
+    return (MslVector3){rx, ry, rz};
+}
+#define MSL_GT(a, b) _mm512_cmp_ps_mask((a), (b), _CMP_GT_OQ)
+#define MSL_EQ(a, b) _mm512_cmp_ps_mask((a), (b), _CMP_EQ_OQ)
+#define MSL_NZ(a) _mm512_cmp_ps_mask((a), MSL_SPLAT(0), _CMP_NEQ_UQ)
+#define MSL_VA _mm512_abs_ps
+static inline MslVector3 msl_vchoice(__mmask16 k, MslVector3 a, MslVector3 b)
+{
+    return (MslVector3){MSL_SELECT(k, a.x, b.x), MSL_SELECT(k, a.y, b.y),
+                        MSL_SELECT(k, a.z, b.z)};
+}
+
+static inline __m512 msl_len3(MslVector3 a)
+{
+    return MSL_SQRT(a.x * a.x + a.y * a.y + a.z * a.z);
+}
+static inline MslVector3 msl_unit3(MslVector3 a)
+{
+    __m512 r = msl_len3(a);
+    __m512 inv =
+        MSL_SELECT(MSL_EQ(r, MSL_SPLAT(0)), MSL_SPLAT(1) / r, MSL_SPLAT(1));
+    return (MslVector3){a.x * inv, a.y * inv, a.z * inv};
+}
+static inline MslVector3 msl_cross_unit(MslVector3 a, MslVector3 b)
+{
+    return msl_unit3((MslVector3){MSL_FMS(a.y, b.z, b.y * a.z),
+                                  -MSL_FMS(a.x, b.z, b.x * a.z),
+                                  -MSL_FMS(a.y, b.x, b.y * a.x)});
+}
+static inline __m512 msl_cosine3(MslVector3 a, MslVector3 b)
+{
+    __m512 m = msl_len3(a) * msl_len3(b);
+    __m512 x = MSL_FMA(a.z, b.z, MSL_FMA(a.x, b.x, a.y * b.y)) / m;
+    x = _mm512_min_ps(MSL_SPLAT(1), _mm512_max_ps(MSL_SPLAT(-1), x));
+    return MSL_SELECT(MSL_GT(m, MSL_SPLAT(1e-10f)), MSL_SPLAT(1), x);
+}
+static inline __m512 msl_angle3(MslVector3 a, MslVector3 b)
+{
+    __m512 c = msl_cosine3(a, b);
+    __m512 x = msl_acosf_unit_vector(c);
+    return MSL_SELECT(MSL_EQ(c, MSL_SPLAT(1)),
+                      MSL_SELECT(MSL_EQ(c, MSL_SPLAT(-1)), x, MSL_SPLAT(M_PI)),
+                      MSL_SPLAT(0));
+}
+static inline __m512 msl_vshift(__m512 a, double b)
+{
+    __m512d c = _mm512_set1_pd(b);
+    __m256 v0 = _mm512_cvtpd_ps(
+        _mm512_add_pd(c, _mm512_cvtps_pd(_mm512_castps512_ps256(a))));
+    __m256 v1 = _mm512_cvtpd_ps(
+        _mm512_add_pd(c, _mm512_cvtps_pd(_mm512_extractf32x8_ps(a, 1))));
+    return _mm512_insertf32x8(_mm512_castps256_ps512(v0), v1, 1);
+}
+// lbVector_RotateAboutUnitAxis uses a different sine polynomial from
+// the Euler and quaternion helpers. Its quadrant shifts round from f64.
+static inline __m512 msl_vsine(__m512 a)
+{
+    __mmask16 high = _mm512_cmp_ps_mask(a, MSL_SPLAT(M_PI), _CMP_GE_OQ);
+    __mmask16 low = _mm512_cmp_ps_mask(a, MSL_SPLAT(-M_PI), _CMP_LE_OQ);
+    if (high)
+        a = MSL_SELECT(high, a, msl_vshift(a, -M_TAU));
+    if (low)
+        a = MSL_SELECT(low, a, msl_vshift(a, M_TAU));
+    __m512 x = MSL_SPLAT(0.15527099370956421f) * a * a * a,
+           y = MSL_SPLAT(0.0056429998949170113f) * a * a * a * a;
+    return MSL_FMA(a, y, MSL_FMS(MSL_SPLAT(0.9878619909286499f), a, x));
+}
+static inline __m512 msl_vcosine(__m512 a)
+{
+    return msl_vsine(msl_vshift(a, M_PI / 2));
+}
+static inline MslVector3 msl_spin(MslVector3 v, MslVector3 axis, __m512 angle)
+{
+    __m512 yz = MSL_SQRT(axis.y * axis.y + axis.z * axis.z);
+    __mmask16 nz = MSL_GT(yz, MSL_SPLAT(1e-10f));
+    __m512 s = msl_vsine(angle), c = msl_vcosine(angle), u = axis.z / yz,
+           w = axis.y / yz;
+    __m512 y = MSL_SELECT(nz, v.y, MSL_FMS(v.y, u, v.z * w)),
+           z = MSL_SELECT(nz, v.z, MSL_FMA(v.y, w, v.z * u));
+    __m512 x2 = MSL_FMS(v.x, yz, z * axis.x), z2 = MSL_FMA(v.x, axis.x, z * yz);
+    __m512 x3 = MSL_FMS(x2, c, y * s), y3 = MSL_FMA(x2, s, y * c);
+    __m512 x4 = MSL_FMA(x3, yz, z2 * axis.x),
+           z4 = MSL_FMA(-x3, axis.x, z2 * yz);
+    return (MslVector3){x4, MSL_SELECT(nz, y3, MSL_FMA(y3, u, z4 * w)),
+                        MSL_SELECT(nz, z4, MSL_FMA(-y3, w, z4 * u))};
+}
+static inline MslVector3 msl_vcolumn(MslColumns m, __m512 x, __m512 y, __m512 z,
+                                     __m512 sc)
+{
+    return (MslVector3){MSL_FMA(z, m.z.x, MSL_FMA(y, m.y.x, x * m.x.x)) * sc,
+                        MSL_FMA(z, m.z.y, MSL_FMA(y, m.y.y, x * m.x.y)) * sc,
+                        MSL_FMA(z, m.z.z, MSL_FMA(y, m.y.z, x * m.x.z)) * sc};
+}
+static inline MslColumns msl_vcompose(MslColumns m, MslVector3 r, MslVector3 sc)
+{
+    __m512 sx = msl_vsine(r.x), cx = msl_vcosine(r.x), sy = msl_vsine(r.y),
+           cy = msl_vcosine(r.y), sz = msl_vsine(r.z), cz = msl_vcosine(r.z);
+    return (MslColumns){
+        msl_vcolumn(m, cy * cz, cy * sz, -sy, sc.x),
+        msl_vcolumn(m, MSL_FMS(cz, sx * sy, cx * sz),
+                    MSL_FMA(sz, sx * sy, cx * cz), sx * cy, sc.y),
+        msl_vcolumn(m, MSL_FMA(cz, cx * sy, sx * sz),
+                    MSL_FMS(sz, cx * sy, sx * cz), cx * cy, sc.z)};
+}
+static inline MslVector3 msl_vorigin(MslColumns m, MslVector3 tr,
+                                     MslVector3 origin)
+{
+    MslVector3 a = msl_vcolumn(m, tr.x, tr.y, tr.z, MSL_SPLAT(1));
+    return (MslVector3){a.x + origin.x, a.y + origin.y, a.z + origin.z};
+}
+static inline MslVector3 msl_vdirection(MslColumns m, MslVector3 tr,
+                                        MslVector3 origin)
+{
+#define MSL_VD(c)                                                              \
+    (MSL_FMA(m.z.c, tr.z, m.x.c * tr.x) + (origin.c + m.y.c * tr.y) - origin.c)
+    return msl_unit3((MslVector3){MSL_VD(x), MSL_VD(y), MSL_VD(z)});
+#undef MSL_VD
+}
+static inline MslVector3 msl_taxis(MslColumns m, MslVector3 v)
+{
+#define MSL_VD(c)                                                              \
+    (MSL_FMA(m.c.z, v.z, m.c.x * v.x) + (MSL_SPLAT(0) + m.c.y * v.y))
+    return (MslVector3){MSL_VD(x), MSL_VD(y), MSL_VD(z)};
+#undef MSL_VD
+}
+typedef struct {
+    Vec3 pos[4], axis[3], rot[3];
+    int turn[3];
+    float velocity[3];
+} MslSolveOutput;
+static inline Vec3* msl_xyz(Quaternion* q)
+{
+    return (Vec3*)q;
+}
+#define MSL_LOAD3(name, k, src)                                                \
+    do {                                                                       \
+        Vec3 vtmp = (src);                                                     \
+        name.x[k] = vtmp.x;                                                    \
+        name.y[k] = vtmp.y;                                                    \
+        name.z[k] = vtmp.z;                                                    \
+    } while (0)
+#define MSL_GET3(name, k) ((Vec3){name.x[k], name.y[k], name.z[k]})
+// A SIMD lane is one independent three-link chain. Advance links in
+// parent order and keep current bases in registers between links.
+void msl_chain_solve(MslChainQueue* queue)
+{
+    int n = queue->count;
+    MslSolveOutput out[16];
+    MslColumns mat = {0};
+    MslVector3 origin = {0};
+    int grounded[16] = {0};
+    struct DynamicsData* active[16];
+    for (int k = 0; k < n; k++) {
+        MslChain* q = queue->jobs + k;
+        active[k] = q->first;
+#define MSL_COL(X, i)                                                          \
+    mat.X.x[k] = q->parent[0][i];                                              \
+    mat.X.y[k] = q->parent[1][i];                                              \
+    mat.X.z[k] = q->parent[2][i]
+        MSL_COL(x, 0);
+        MSL_COL(y, 1);
+        MSL_COL(z, 2);
+#undef MSL_COL
+        origin.x[k] = q->parent[0][3];
+        origin.y[k] = q->parent[1][3];
+        origin.z[k] = q->parent[2][3];
+    }
+    for (int i = 0; i < 3; i++) {
+        MslVector3 tr = {0}, rt = {0}, saved = {0}, sc = {0}, child = {0},
+                   old = {0}, axis = {0};
+        __m512 velocity = MSL_SPLAT(0), gravity = MSL_SPLAT(0),
+               limit = MSL_SPLAT(0), maximum = MSL_SPLAT(0),
+               damp = MSL_SPLAT(0), bone = MSL_SPLAT(0);
+        for (int k = 0; k < n; k++) {
+            struct DynamicsData* cur = active[k];
+            HSD_JObj* j = cur->desc.lb_unk0.jobj;
+            MSL_LOAD3(tr, k, j->translate);
+            MSL_LOAD3(sc, k, j->scale);
+            MSL_LOAD3(rt, k, *msl_xyz(&j->rotate));
+            MSL_LOAD3(saved, k, *msl_xyz(&cur->desc.lb_unk0.unk_58));
+            MSL_LOAD3(child, k, j->child->translate);
+            MSL_LOAD3(old, k, cur->next->desc.lb_unk0.unk_2C);
+            MSL_LOAD3(axis, k, cur->desc.lb_unk0.unk_38);
+            velocity[k] = cur->desc.lb_unk0.unk_44;
+            gravity[k] = cur->desc.lb_unk0.unk_8C;
+            maximum[k] = cur->desc.lb_unk0.unk_88;
+            bone[k] = cur->desc.lb_unk0.unk_48;
+            damp[k] = cur->desc.lb_unk0.unk_84;
+            limit[k] = cur->desc.lb_unk0.unk_68;
+        }
+        origin = msl_vorigin(mat, tr, origin);
+        MslVector3 natural =
+            msl_vdirection(msl_vcompose(mat, saved, sc), child, origin);
+        MslVector3 now =
+            msl_vdirection(msl_vcompose(mat, rt, sc), child, origin);
+        MslVector3 link = msl_unit3(
+            (MslVector3){old.x - origin.x, old.y - origin.y, old.z - origin.z});
+        MslVector3 prev = link;
+        MslVector3 grav = {MSL_SPLAT(0), MSL_SPLAT(-1), MSL_SPLAT(0)};
+        __m512 alpha = msl_angle3(link, grav);
+        __m512 sin_a, cos_a;
+        msl_sincosf_vector(alpha, &sin_a, &cos_a);
+        link = msl_vchoice(MSL_NZ(alpha), link,
+                           msl_spin(link, msl_cross_unit(link, grav),
+                                    MSL_VA(gravity * sin_a)));
+        link =
+            msl_vchoice(MSL_NZ(velocity), link, msl_spin(link, axis, velocity));
+        __mmask16 clamp = MSL_GT(gravity * bone, MSL_SPLAT(0)) &
+                          MSL_GT(msl_angle3(prev, link), maximum);
+        if (clamp)
+            link = msl_vchoice(
+                clamp, link,
+                msl_spin(prev, msl_cross_unit(prev, link), maximum));
+        __m512 dev = msl_angle3(natural, link);
+        __mmask16 over = MSL_GT(dev, limit);
+        if (over)
+            link = msl_vchoice(
+                over, link,
+                msl_spin(link, msl_cross_unit(link, natural), dev - limit));
+        __mmask16 floor = 0;
+        for (int k = 0; k < n; k++) {
+            MslChain* q = queue->jobs + k;
+            Vec3 x = MSL_GET3(link, k);
+            struct DynamicsData* cur = active[k];
+            Vec3 old_pos = cur->desc.lb_unk0.unk_2C;
+            out[k].pos[i] = cur->desc.lb_unk0.unk_2C = MSL_GET3(origin, k);
+            if (q->ground && !q->use_floor)
+                msl_switch_to(q->owner);
+            msl_link_contact(cur, q->colliders, q->ncol, q->y, q->use_floor,
+                             q->ground, &grounded[k], &x);
+            if (grounded[k])
+                floor |= 1u << k;
+            cur->desc.lb_unk0.unk_2C = old_pos;
+            MSL_LOAD3(link, k, x);
+        }
+        __m512 angle = msl_angle3(now, link);
+        MslVector3 cross = msl_cross_unit(now, link);
+        MslVector3 local = msl_taxis(mat, cross);
+        __mmask16 turn = ~MSL_LT(MSL_VA(angle), MSL_SPLAT(1e-5f)) &
+                         ~(MSL_LT(MSL_VA(local.x), MSL_SPLAT(1e-5f)) &
+                           MSL_LT(MSL_VA(local.y), MSL_SPLAT(1e-5f)) &
+                           MSL_LT(MSL_VA(local.z), MSL_SPLAT(1e-5f)));
+        rt = msl_vchoice(turn, rt, msl_correct(local, angle, rt));
+        link = msl_spin(now, cross, angle);
+        __m512 ang = MSL_SELECT(floor, msl_angle3(prev, link), MSL_SPLAT(0));
+        axis = msl_vchoice(MSL_NZ(ang), axis, msl_cross_unit(prev, link));
+        velocity = MSL_SELECT(MSL_GT(ang, damp), MSL_SPLAT(0), ang - damp);
+        rt.z *= MSL_SPLAT(.9f);
+        mat = msl_vcompose(mat, rt, sc);
+        for (int k = 0; k < n; k++) {
+            out[k].velocity[i] = velocity[k];
+            out[k].turn[i] = (turn >> k) & 1;
+            out[k].rot[i] = MSL_GET3(rt, k);
+            out[k].axis[i] = MSL_GET3(axis, k);
+            active[k] = active[k]->next;
+        }
+        if (i == 2) {
+            MslVector3 tip = msl_vorigin(mat, child, origin);
+            for (int k = 0; k < n; k++)
+                out[k].pos[3] = MSL_GET3(tip, k);
+        }
+    }
+    for (int k = 0; k < n; k++) {
+        MslChain* q = queue->jobs + k;
+        msl_switch_to(q->owner);
+        MslSolveOutput* w = out + k;
+        struct DynamicsData* cur = q->first;
+        for (int i = 0; i < 3; i++, cur = cur->next) {
+            HSD_JObj* j = cur->desc.lb_unk0.jobj;
+            cur->desc.lb_unk0.unk_2C = w->pos[i];
+            cur->desc.lb_unk0.unk_38 = w->axis[i];
+            cur->desc.lb_unk0.unk_44 = w->velocity[i];
+            if (w->turn[i]) {
+                Quaternion rot = {w->rot[i].x, w->rot[i].y, w->rot[i].z, 0.f};
+                HSD_JObjSetRotation(j, &rot);
+                HSD_JObjClearFlagsAll(j, JOBJ_USE_QUATERNION);
+            } else
+                HSD_JObjSetRotationZ(j, w->rot[i].z);
+        }
+        cur->desc.lb_unk0.unk_2C = w->pos[3];
+    }
+}
+#endif

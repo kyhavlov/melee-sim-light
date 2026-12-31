@@ -149,18 +149,10 @@ int msl_core_match_step_contiguous(bool first, MslCoreMatch* match,
 int msl_core_match_step(MslCoreMatch* match, const MslCoreInput* input,
                         uint32_t frame_seed,
                         const MslCoreStageEvents* stage_events);
-int msl_core_match_step_prepare(MslCoreMatch* match,
+int msl_core_match_step_prepare(bool first, MslCoreMatch* match,
                                 const MslCoreInput* input,
                                 uint32_t frame_seed,
                                 const MslCoreStageEvents* stage_events);
-void msl_core_match_scheduler_begin(MslCoreMatch* match);
-uint32_t msl_core_match_scheduler_priority_count(const MslCoreMatch* match);
-void msl_core_match_scheduler_priority_begin(MslCoreMatch* match,
-                                             uint32_t priority);
-HSD_GObjEvent msl_core_match_scheduler_next_owner(MslCoreMatch* match);
-void msl_core_match_scheduler_invoke(MslCoreMatch* match);
-HSD_GObjEvent msl_core_match_scheduler_invoke_owner(MslCoreMatch* match,
-                                                    HSD_GObjEvent owner);
 int msl_core_match_step_finish(MslCoreMatch* match, uint32_t frame_seed,
                                const MslCoreStageEvents* stage_events);
 const MslCoreCompare* msl_core_match_output(const MslCoreMatch* match);

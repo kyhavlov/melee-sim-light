@@ -27,6 +27,8 @@
 #include "runtime/match.h"
 #include "runtime/source_state.h"
 #include "runtime/subsystem_profile.h"
+#include "inlines.h"
+#include "ftwalkcommon.h"
 #endif
 
 #include "cm/camera.h"
@@ -1082,21 +1084,7 @@ Fighter_GObj* Fighter_Create(struct plAllocInfo* input)
     // the updated subject. See runtime/camera.c.
     fp->x890_cameraBox = Camera_80029020();
     ftCamera_80076064(fp);
-    HSD_GObj_SetupProc(gobj, &Fighter_8006A1BC, 0);
-    HSD_GObj_SetupProc(gobj, &Fighter_8006A360, 1);
-    HSD_GObj_SetupProc(gobj, &Fighter_8006ABA0, 2);
-    HSD_GObj_SetupProc(gobj, &Fighter_Spaghetti_8006AD10, 3);
-    HSD_GObj_SetupProc(gobj, &Fighter_procUpdate, 4);
-    HSD_GObj_SetupProc(gobj, &Fighter_procMap, 6);
-    HSD_GObj_SetupProc(gobj, &Fighter_8006C5F4, 7);
-    HSD_GObj_SetupProc(gobj, &Fighter_CallAcessoryCallbacks_8006C624, 8);
-    HSD_GObj_SetupProc(gobj, &Fighter_8006C80C, 9);
-    HSD_GObj_SetupProc(gobj, &Fighter_UnkProcessGrab_8006CA5C, 0xC);
-    HSD_GObj_SetupProc(gobj, &Fighter_8006CB94, 0xD);
-    HSD_GObj_SetupProc(gobj, &Fighter_ProcessHit_8006D1EC, 0xE);
-    HSD_GObj_SetupProc(gobj, &Fighter_8006D9AC, 0x10);
-    HSD_GObj_SetupProc(gobj, &Fighter_UnkCallCameraCallback_8006D9EC, 0x12);
-    HSD_GObj_SetupProc(gobj, &Fighter_8006DA4C, 0x16);
+    // The roster runs as a unit at the fighter link in each HSD phase.
     Fighter_UnkProcessDeath_80068354(gobj);
     // Preserve the retail inactive half of a Sheik/Zelda pair. Presentation
     // setup remains omitted above, but transformation ownership is gameplay:
@@ -1604,10 +1592,14 @@ void Fighter_ChangeMotionState(Fighter_GObj* gobj, FtMotionId msid,
         }
 
         fp->anim_cb = new_motion_state->anim_cb;
+#ifdef MSL_CORE_HOSTED
+        fp->msl_action = new_motion_state;
+#else
         fp->input_cb = new_motion_state->input_cb;
+        fp->cam_cb = new_motion_state->cam_cb;
+#endif
         fp->phys_cb = new_motion_state->phys_cb;
         fp->coll_cb = new_motion_state->coll_cb;
-        fp->cam_cb = new_motion_state->cam_cb;
 
         fp->accessory1_cb = NULL;
         fp->accessory4_cb = NULL;
@@ -2388,11 +2380,17 @@ void Fighter_Spaghetti_8006AD10(Fighter_GObj* gobj)
             ftCommon_8008031C(gobj);
             Fighter_UnkIncrementCounters_8006ABEC(gobj);
 
-            if (fp->input_cb) {
+            HSD_GObjEvent callback =
+#ifdef MSL_CORE_HOSTED
+                fp->msl_action->input_cb;
+#else
+                fp->input_cb;
+#endif
+            if (callback) {
 #ifdef MSL_SUBSYSTEM_PROFILE
                 uint64_t started = msl_profile_cycles();
 #endif
-                fp->input_cb(gobj);
+                callback(gobj);
 #ifdef MSL_SUBSYSTEM_PROFILE
                 msl_profile_add(MSL_PROFILE_INPUT_ACTION_CALLBACK,
                                      msl_profile_cycles() - started);
@@ -2411,10 +2409,82 @@ void Fighter_Spaghetti_8006AD10(Fighter_GObj* gobj)
     } while (0)
 
 
-#if defined(MSL_NATIVE_INLINE_FMADDS) && defined(__GNUC__) && !defined(__clang__)
-// Keep the replay-exact compiler profile for fighter physics.
-__attribute__((optimize("O0")))
+#ifdef MSL_CORE_HOSTED
+// The common movement programs are selected by ftData_MotionStateList.
+// Their input is the current fighter, including any transition taken by
+// this frame's animation or interrupt callback.
+static inline void msl_move_fighter(Fighter* fp, enum MslDrive drive)
+{
+    const ftCo_DatAttrs* a = &fp->co_attrs;
+    switch (drive) {
+    case MSL_DRIVE_JUMP:
+        if (!fp->mv.co.jump.x4) {
+            fp->mv.co.jump.x4 = true;
+            return;
+        }
+        // fall through
+    case MSL_DRIVE_AIR:
+        ftCommon_CheckFallFast(fp);
+        if (fp->fall_fast) {
+            fp->self_vel.y = -a->fast_fall_velocity;
+        } else {
+            fp->self_vel.y -= a->grav;
+            if (fp->self_vel.y < -a->terminal_vel)
+                fp->self_vel.y = -a->terminal_vel;
+        }
+        ftCommon_8007D268(fp);
+        return;
+    case MSL_DRIVE_WALK:
+        ftWalkCommon_800E0060(fp->gobj);
+        return;
+    case MSL_DRIVE_REST:
+    case MSL_DRIVE_BRAKE: {
+        float decel = a->gr_friction;
+        if (ABS(fp->gr_vel) > a->walk_max_vel)
+            decel *= p_ftCommonData->x6C;
+        if (ABS(decel) > ABS(fp->gr_vel))
+            decel = -fp->gr_vel;
+        else if (fp->gr_vel > 0)
+            decel = -decel;
+        fp->xE4_ground_accel_1 = decel;
+        break;
+    }
+    case MSL_DRIVE_DASH:
+    case MSL_DRIVE_RUN: {
+        if (drive == MSL_DRIVE_DASH && fp->mv.co.dash.x0) {
+            fp->mv.co.dash.x0 = 0;
+            break;
+        }
+        float accel, target;
+        getAccelAndTarget(fp, &accel, &target);
+        if (drive == MSL_DRIVE_RUN) {
+            if (target) {
+                float ratio = fp->gr_vel / target;
+                if (ratio > 0 && ratio < 1)
+                    accel *= (1.0f - ratio) * p_ftCommonData->x5C;
+            }
+            fp->mv.co.run.x4 = target * p_ftCommonData->x440;
+        }
+        ftCommon_8007C98C(fp, accel, target,
+                          a->gr_friction * p_ftCommonData->x60_someFrictionMul);
+        break;
+    }
+    default:
+        return;
+    }
+    // The two tangent products round independently before integration.
+    const Vec3* n = &fp->coll_data.floor.normal;
+    float multiplier = ft_GetGroundFrictionMultiplier(fp);
+    if (multiplier < 1)
+        fp->xE4_ground_accel_1 *= multiplier;
+    fp->x74_anim_vel = (Vec3) { n->y * fp->xE4_ground_accel_1,
+                                 -n->x * fp->xE4_ground_accel_1, 0 };
+    fp->self_vel = (Vec3) { n->y * fp->gr_vel, -n->x * fp->gr_vel, 0 };
+    if (drive == MSL_DRIVE_REST)
+        ftColl_8007AEE0(fp->gobj);
+}
 #endif
+
 void Fighter_procUpdate(Fighter_GObj* gobj)
 {
     Fighter* fp = GET_FIGHTER(gobj);
@@ -2440,11 +2510,20 @@ void Fighter_procUpdate(Fighter_GObj* gobj)
 
         ftCo_800C0A98(gobj);
 
-        if (fp->phys_cb) {
+        if (fp->phys_cb
+#ifdef MSL_CORE_HOSTED
+            || fp->msl_action->msl_drive
+#endif
+        ) {
 #ifdef MSL_SUBSYSTEM_PROFILE
             uint64_t started = msl_profile_cycles();
 #endif
-            fp->phys_cb(gobj);
+#ifdef MSL_CORE_HOSTED
+            if (!fp->phys_cb)
+                msl_move_fighter(fp, fp->msl_action->msl_drive);
+            else
+#endif
+                fp->phys_cb(gobj);
 #ifdef MSL_SUBSYSTEM_PROFILE
             msl_profile_add(MSL_PROFILE_PHYSICS_CALLBACK,
                                  msl_profile_cycles() - started);
@@ -2818,11 +2897,20 @@ void Fighter_procMap(Fighter_GObj* gobj)
         // Invalidate them through HSD before the callback can resolve them.
         HSD_JObjSetTranslate(gobj->hsd_obj, &fp->cur_pos);
 
-        if (fp->coll_cb) {
+        if (fp->coll_cb
+#ifdef MSL_CORE_HOSTED
+            || fp->msl_action->msl_contact
+#endif
+        ) {
 #ifdef MSL_SUBSYSTEM_PROFILE
             uint64_t started = msl_profile_cycles();
 #endif
-            fp->coll_cb(gobj);
+#ifdef MSL_CORE_HOSTED
+            if (!fp->coll_cb)
+                msl_fighter_contact(fp, fp->msl_action->msl_contact);
+            else
+#endif
+                fp->coll_cb(gobj);
 #ifdef MSL_SUBSYSTEM_PROFILE
             msl_profile_add(MSL_PROFILE_STAGE_COLLISION_CALLBACK,
                                  msl_profile_cycles() - started);
@@ -3439,8 +3527,14 @@ void Fighter_UnkCallCameraCallback_8006D9EC(Fighter_GObj* gobj)
 #ifndef MSL_CORE_HOSTED
         ftCommon_8008021C(gobj);
 #endif
-        if (fp->cam_cb) {
-            fp->cam_cb(gobj);
+        HSD_GObjEvent callback =
+#ifdef MSL_CORE_HOSTED
+            fp->msl_action->cam_cb;
+#else
+            fp->cam_cb;
+#endif
+        if (callback) {
+            callback(gobj);
         }
     }
 }

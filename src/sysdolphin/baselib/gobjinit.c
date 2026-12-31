@@ -52,9 +52,12 @@ void HSD_GObj_80391304(HSD_GObjLibInitDataType* arg0)
         HSD_GObjGXLinkHead[i] = HSD_GObj_804D7820[i] = 0;
     }
 
-    HSD_GObj_804D7840 = alloc_pointer_array(arg0->gproc_pri_max + 1);
-
-    for (i = 0; i < arg0->gproc_pri_max + 1; i++) {
+    int heads = arg0->gproc_pri_max + 1;
+#ifdef MSL_CORE_HOSTED
+    heads *= 2;
+#endif
+    HSD_GObj_804D7840 = alloc_pointer_array(heads);
+    for (i = 0; i < heads; i++) {
         HSD_GObj_804D7840[i] = 0;
     }
 

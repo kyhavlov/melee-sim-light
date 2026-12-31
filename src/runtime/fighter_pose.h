@@ -64,7 +64,14 @@ typedef struct MslFighterPoseJoint {
     float rewind_frame;
     float end_frame;
     float framerate;
+#ifdef MSL_NATIVE_POSE
+    union {
+        uint16_t track_start;
+        uint16_t msl_source_parts; // Body clocks never own independent tracks.
+    };
+#else
     uint16_t track_start;
+#endif
     uint8_t track_count;
 #ifdef MSL_CORE_WASM
     uint8_t source_part_index;
@@ -186,6 +193,9 @@ int msl_fighter_pose_init(MslFighterPose* pose, uint8_t player_count);
 int msl_fighter_pose_programs_init(MslFighterPosePrograms* programs);
 void msl_fighter_pose_programs_deinit(MslFighterPosePrograms* programs);
 #ifdef MSL_NATIVE_POSE
+bool msl_body_blend(Fighter*, HSD_JObj*, float, float);
+bool msl_body_start(Fighter*, HSD_JObj*, float start, float rate, bool loop,
+                    bool reuse);
 void msl_pose_begin(Fighter*, float start, float rate, bool loop);
 void msl_pose_attach(HSD_JObj*, FigaTree*, uint16_t id, uint16_t offset);
 void msl_pose_invalidate_body(HSD_JObj*);

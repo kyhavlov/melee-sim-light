@@ -99,22 +99,23 @@ static double ppc_frsqrte(double value)
 // Gekko fres estimate table. PSMTXInverse performs one Newton step from this
 // instruction result before scaling the adjugate matrix.
 // refs/melee/extern/dolphin/src/dolphin/mtx/mtx.c::PSMTXInverse
+static const uint32_t msl_fres_base[32] = {
+    0x7ff800, 0x783800, 0x70ea00, 0x6a0800, 0x638800, 0x5d6200,
+    0x579000, 0x520800, 0x4cc800, 0x47ca00, 0x430800, 0x3e8000,
+    0x3a2c00, 0x360800, 0x321400, 0x2e4a00, 0x2aa800, 0x272c00,
+    0x23d600, 0x209e00, 0x1d8800, 0x1a9000, 0x17ae00, 0x14f800,
+    0x124400, 0x0fbe00, 0x0d3800, 0x0ade00, 0x088400, 0x065000,
+    0x041c00, 0x020c00,
+};
+static const uint32_t msl_fres_step[32] = {
+    0x3e1, 0x3a7, 0x371, 0x340, 0x313, 0x2ea, 0x2c4, 0x2a0,
+    0x27f, 0x261, 0x245, 0x22a, 0x212, 0x1fb, 0x1e5, 0x1d1,
+    0x1be, 0x1ac, 0x19b, 0x18b, 0x17c, 0x16e, 0x15b, 0x15b,
+    0x143, 0x143, 0x12d, 0x12d, 0x11a, 0x11a, 0x108, 0x106,
+};
+
 static double ppc_fres(double value)
 {
-    static const uint32_t base[32] = {
-        0x7ff800, 0x783800, 0x70ea00, 0x6a0800, 0x638800, 0x5d6200,
-        0x579000, 0x520800, 0x4cc800, 0x47ca00, 0x430800, 0x3e8000,
-        0x3a2c00, 0x360800, 0x321400, 0x2e4a00, 0x2aa800, 0x272c00,
-        0x23d600, 0x209e00, 0x1d8800, 0x1a9000, 0x17ae00, 0x14f800,
-        0x124400, 0x0fbe00, 0x0d3800, 0x0ade00, 0x088400, 0x065000,
-        0x041c00, 0x020c00,
-    };
-    static const uint16_t decrement[32] = {
-        0x3e1, 0x3a7, 0x371, 0x340, 0x313, 0x2ea, 0x2c4, 0x2a0,
-        0x27f, 0x261, 0x245, 0x22a, 0x212, 0x1fb, 0x1e5, 0x1d1,
-        0x1be, 0x1ac, 0x19b, 0x18b, 0x17c, 0x16e, 0x15b, 0x15b,
-        0x143, 0x143, 0x12d, 0x12d, 0x11a, 0x11a, 0x108, 0x106,
-    };
     const uint64_t fraction_mask = (UINT64_C(1) << 52) - UINT64_C(1);
     const uint64_t exponent_mask = UINT64_C(0x7ff) << 52;
     const uint64_t sign_mask = UINT64_C(1) << 63;
@@ -144,10 +145,36 @@ static double ppc_fres(double value)
     exponent = (UINT64_C(0x7fd) << 52) - exponent;
     interpolation = (uint32_t) (mantissa >> 37);
     index = interpolation / 1024U;
-    fraction = base[index] -
-               (decrement[index] * (interpolation % 1024U) + 1U) / 2U;
+    fraction = msl_fres_base[index] -
+               (msl_fres_step[index] * (interpolation % 1024U) + 1U) / 2U;
     return double_from_bits(sign | exponent | (fraction << 29));
 }
+
+#if defined(__AVX512F__) && defined(MSL_CORE_NATIVE)
+// The quaternion norm is positive, finite and in the normal exponent
+// range. Extract the same ten interpolation bits as ppc_fres.
+__m512 msl_fres_vector(__m512 val)
+{
+    __m512i n = _mm512_castps_si512(val);
+    __m512i i =
+        _mm512_and_si512(_mm512_srli_epi32(n, 18), _mm512_set1_epi32(31));
+    __m512i frac =
+        _mm512_and_si512(_mm512_srli_epi32(n, 8), _mm512_set1_epi32(1023));
+    __m512i e =
+        _mm512_sub_epi32(_mm512_set1_epi32(253), _mm512_srli_epi32(n, 23));
+    __m512i off =
+        _mm512_permutex2var_epi32(_mm512_loadu_si512(msl_fres_base), i,
+                                  _mm512_loadu_si512(msl_fres_base + 16));
+    __m512i mul =
+        _mm512_permutex2var_epi32(_mm512_loadu_si512(msl_fres_step), i,
+                                  _mm512_loadu_si512(msl_fres_step + 16));
+    __m512i rem = _mm512_srli_epi32(
+        _mm512_add_epi32(_mm512_mullo_epi32(mul, frac), _mm512_set1_epi32(1)),
+        1);
+    return _mm512_castsi512_ps(
+        _mm512_or_si512(_mm512_slli_epi32(e, 23), _mm512_sub_epi32(off, rem)));
+}
+#endif
 
 // Gekko scalar-single multiply rounds its FC operand to a 25-bit significand.
 // refs/Ishiiruka/Source/Core/Core/PowerPC/Interpreter/Interpreter_FPUtils.h

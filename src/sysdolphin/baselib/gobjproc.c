@@ -6,6 +6,10 @@
 
 #include <placeholder.h>
 
+#ifndef MSL_CORE_HOSTED
+#define msl_proc_queue(priority, link) (priority)
+#endif
+
 /**
  * Inserts a new GObjProc
  */
@@ -56,7 +60,12 @@ void HSD_GObjProc_8038FAA8(HSD_GObjProc* gproc)
 
     // If we got here, we still don't have a destination,
     // so scan through the global GObjProcs instead.
+#ifdef MSL_CORE_HOSTED
+    int first = p_link >= MSL_FIGHTER_LINK ? MSL_FIGHTER_LINK : 0;
+    while (p_link-- > first) {
+#else
     while (p_link-- != 0) {
+#endif
         dst_proc =
             HSD_GObj_804D7844[p_link +
                               s_link * (HSD_GObjLibInitData.p_link_max + 1)];
@@ -68,8 +77,8 @@ void HSD_GObjProc_8038FAA8(HSD_GObjProc* gproc)
     // If we're still continuing, we haven't found a valid
     // destination, so just put it at the front of the global list.
     if (true) {
-        gproc->next = HSD_GObj_804D7840[s_link];
-        HSD_GObj_804D7840[s_link] = gproc;
+        gproc->next = HSD_GObj_804D7840[msl_proc_queue(s_link, gproc->gobj->p_link)];
+        HSD_GObj_804D7840[msl_proc_queue(s_link, gproc->gobj->p_link)] = gproc;
         gproc->prev = NULL;
     } else {
         // Alternatively, we jump here if we have a valid destination,
@@ -118,7 +127,7 @@ void HSD_GObjProc_8038FC18(HSD_GObjProc* gproc)
     if (gproc->prev != NULL) {
         gproc->prev->next = gproc->next;
     } else {
-        HSD_GObj_804D7840[s_link] = gproc->next;
+        HSD_GObj_804D7840[msl_proc_queue(s_link, gproc->gobj->p_link)] = gproc->next;
     }
     if (gproc->next != NULL) {
         gproc->next->prev = gproc->prev;

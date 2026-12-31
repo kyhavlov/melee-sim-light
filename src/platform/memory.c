@@ -32,7 +32,9 @@ enum {
     // inside its Match arena and is not a resident production-batch target.
     // tests/melee_core/runtime_census.c
 #ifdef MSL_CORE_NATIVE
-    MSL_MEMORY_MATCH_BYTES = 3 * 1024 * 1024,
+    // Stagger adjacent matches by an odd number of cache lines. The
+    // secondary solver uses the same fields of several matches at once.
+    MSL_MEMORY_MATCH_BYTES = 3 * 1024 * 1024 + 17 * 64,
 #else
     // 8 MiB filled up when the twelfth character (Dr. Mario) joined the
     // supported roster, and 12 MiB failed a 2.1 MiB construction allocation

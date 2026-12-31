@@ -148,32 +148,12 @@ f32 cosf(f32 x)
 #if defined(__AVX512F__)
 // Packed acosf/atanf from runtime/math.c, preserving every rounded operation.
 // refs/melee/src/melee/lb/lbrefract.c:742-961
-static __m512 msl_acosf_unit_vector(__m512 x)
+__m512 msl_packet_atan(__m512 x)
 {
     const __m512 one = _mm512_set1_ps(1.0F);
-    const __m512 half = _mm512_set1_ps(0.5F);
-    const __m512 three = _mm512_set1_ps(3.0F);
     const __m512 pi_half = _mm512_set1_ps(1.5707963705062866F);
     const __m512i sign = _mm512_set1_epi32(0x80000000);
-    const __m512i base_lo = _mm512_loadu_si512(msl_frsqrte_base);
-    const __m512i base_hi = _mm512_loadu_si512(msl_frsqrte_base + 16);
-    const __m512i step_lo = _mm512_loadu_si512(msl_frsqrte_decrement);
-    const __m512i step_hi = _mm512_loadu_si512(msl_frsqrte_decrement + 16);
-
-    __m512 radicand = _mm512_fnmadd_ps(x, x, one);
-    __m512i bits = _mm512_castps_si512(radicand);
-    __m512i exponent = _mm512_srli_epi32(bits, 23);
-    __m512i selector = _mm512_xor_si512(
-        _mm512_and_si512(_mm512_srli_epi32(bits, 19),
-                         _mm512_set1_epi32(31)),
-        _mm512_set1_epi32(16));
-    __m512i fraction = _mm512_sub_epi32(
-        _mm512_permutex2var_epi32(base_lo, selector, base_hi),
-        _mm512_mullo_epi32(
-            _mm512_permutex2var_epi32(step_lo, selector, step_hi),
-            _mm512_and_si512(_mm512_srli_epi32(bits, 8),
-                             _mm512_set1_epi32(2047))));
-    __m512 guess;
+    __m512i bits;
     __m512 magnitude;
     __m512 result;
     __m512 squared;
@@ -184,19 +164,6 @@ static __m512 msl_acosf_unit_vector(__m512 x)
     __mmask16 middle;
     int iteration;
 
-    // Same rounded normal-binary32 Gekko seed as runtime/math.c.
-    guess = _mm512_cvtepi32_ps(
-        _mm512_add_epi32(fraction, _mm512_set1_epi32(0x4000000)));
-    exponent = _mm512_slli_epi32(
-        _mm512_srli_epi32(
-            _mm512_sub_epi32(_mm512_set1_epi32(328), exponent), 1), 23);
-    guess = _mm512_mul_ps(guess, _mm512_castsi512_ps(exponent));
-    for (iteration = 0; iteration < 3; ++iteration) {
-        guess = _mm512_mul_ps(
-            _mm512_mul_ps(half, guess),
-            _mm512_fnmadd_ps(_mm512_mul_ps(guess, guess), radicand, three));
-    }
-    x = _mm512_mul_ps(x, guess);
     bits = _mm512_castps_si512(x);
     x_sign = _mm512_and_si512(bits, sign);
     bits = _mm512_andnot_si512(sign, bits);
@@ -254,10 +221,53 @@ static __m512 msl_acosf_unit_vector(__m512 x)
             _mm512_castps_si512(result), x_sign));
         result = _mm512_mask_mov_ps(result, high, large);
     }
-    return _mm512_sub_ps(pi_half, result);
+    return result;
 }
 
-static void msl_sincosf_vector(__m512 x, __m512* sin_out, __m512* cos_out)
+__m512 msl_acosf_unit_vector(__m512 x)
+{
+    const __m512 one = _mm512_set1_ps(1.0F);
+    const __m512 half = _mm512_set1_ps(0.5F);
+    const __m512 three = _mm512_set1_ps(3.0F);
+    const __m512 pi_half = _mm512_set1_ps(1.5707963705062866F);
+    const __m512i base_lo = _mm512_loadu_si512(msl_frsqrte_base);
+    const __m512i base_hi = _mm512_loadu_si512(msl_frsqrte_base + 16);
+    const __m512i step_lo = _mm512_loadu_si512(msl_frsqrte_decrement);
+    const __m512i step_hi = _mm512_loadu_si512(msl_frsqrte_decrement + 16);
+
+    __m512 radicand = _mm512_fnmadd_ps(x, x, one);
+    __m512i bits = _mm512_castps_si512(radicand);
+    __m512i exponent = _mm512_srli_epi32(bits, 23);
+    __m512i selector = _mm512_xor_si512(
+        _mm512_and_si512(_mm512_srli_epi32(bits, 19),
+                         _mm512_set1_epi32(31)),
+        _mm512_set1_epi32(16));
+    __m512i fraction = _mm512_sub_epi32(
+        _mm512_permutex2var_epi32(base_lo, selector, base_hi),
+        _mm512_mullo_epi32(
+            _mm512_permutex2var_epi32(step_lo, selector, step_hi),
+            _mm512_and_si512(_mm512_srli_epi32(bits, 8),
+                             _mm512_set1_epi32(2047))));
+    __m512 guess;
+    int iteration;
+
+    // Same rounded normal-binary32 Gekko seed as runtime/math.c.
+    guess = _mm512_cvtepi32_ps(
+        _mm512_add_epi32(fraction, _mm512_set1_epi32(0x4000000)));
+    exponent = _mm512_slli_epi32(
+        _mm512_srli_epi32(
+            _mm512_sub_epi32(_mm512_set1_epi32(328), exponent), 1), 23);
+    guess = _mm512_mul_ps(guess, _mm512_castsi512_ps(exponent));
+    for (iteration = 0; iteration < 3; ++iteration) {
+        guess = _mm512_mul_ps(
+            _mm512_mul_ps(half, guess),
+            _mm512_fnmadd_ps(_mm512_mul_ps(guess, guess), radicand, three));
+    }
+    x = _mm512_mul_ps(x, guess);
+    return _mm512_sub_ps(pi_half, msl_packet_atan(x));
+}
+
+void msl_sincosf_vector(__m512 x, __m512* sin_out, __m512* cos_out)
 {
     // GALE01 0x80326404 rounds the product before adding or subtracting
     // 0.5. An explicit FMA with zero prevents GCC contracting that adjustment.

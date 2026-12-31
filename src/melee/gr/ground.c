@@ -50,6 +50,10 @@
 #include "ty/tylist.h"
 
 #include <common_structs.h>
+#ifdef MSL_NATIVE_POSE
+#include <baselib/fobj.h>
+#include <baselib/aobj.h>
+#endif
 #include <math.h>
 #include <math_ppc.h>
 #include <trigf.h>
@@ -1024,6 +1028,82 @@ HSD_GObj* Ground_801C1A20(HSD_Joint* arg0, s32 arg1)
     HSD_GObj_SetupProc(temp_r30, Ground_801C1D38, 4);
     return temp_r30;
 }
+
+#ifdef MSL_NATIVE_POSE
+// grLast_8021B5C4 observes the clip clocks of the background holders.
+// Map 7 also reads joint positions. grStory_801E3418 spawns from its
+// parameter table, independently of the background animation. Retain
+// every collision ancestor and every non-transform track (including the
+// particle events which can consume gameplay RNG).
+static bool msl_stage_motion_live(HSD_JObj* j)
+{
+    MslMpLibState* mp = &msl_core_source_match_state()->mp_lib;
+    if (!mp->data)
+        return true;
+    for (int i = 0; i < mp->data->joint_count; ++i) {
+        for (HSD_JObj* x = mp->joints[i].x20; x; x = x->parent)
+            if (x == j)
+                return true;
+    }
+    return false;
+}
+static void msl_stage_node(HSD_JObj* j, HSD_JObj** last)
+{
+    HSD_AObj* a = j->aobj;
+    if (a || j->robj) {
+        bool required = j->robj || msl_stage_motion_live(j);
+        if (a && !required) {
+            for (HSD_FObj* f = a->fobj; f; f = f->next)
+                if (f->obj_type > 10 || f->obj_type == HSD_A_J_PATH)
+                    required = true;
+            if (!required) {
+                HSD_FObjRemoveAll(a->fobj);
+                a->fobj = NULL;
+            }
+        }
+        if (*last != j) {
+            (*last)->msl_stage_next = (intptr_t)j - (intptr_t)*last;
+            *last = j;
+        }
+    }
+    if (!(j->flags & JOBJ_INSTANCE))
+        for (HSD_JObj* x = j->child; x; x = x->next)
+            msl_stage_node(x, last);
+}
+static void msl_stage_tick(HSD_GObj* g)
+{
+    HSD_AObjInitEndCallBack();
+    HSD_JObj* j = g->hsd_obj;
+    for (;;) {
+        if (j->robj || (j->aobj && j->aobj->fobj))
+            HSD_JObjAnim(j);
+        else if (j->aobj)
+            HSD_AObjInterpretAnim(j->aobj, j, JObjUpdateFunc);
+        if (!j->msl_stage_next)
+            break;
+        j = (HSD_JObj*)((uintptr_t)j + j->msl_stage_next);
+    }
+    HSD_AObjInvokeCallBacks();
+    msl_ground_headless_epoch_proc(g);
+}
+void msl_stage_link(HSD_GObj* g)
+{
+    Ground* gp = GET_GROUND(g);
+    int id = gp->map_id;
+    int stage = stage_info.internal_stage_id;
+    if (!((stage == LAST && (id == 4 || id == 5 || id == 6 || id == 8)) ||
+          (stage == STORY && id == 3)))
+        return;
+    HSD_JObj* root = g->hsd_obj;
+    HSD_JObj* last = root;
+    msl_stage_node(root, &last);
+    last->msl_stage_next = 0;
+    for (HSD_GObjProc* p = g->proc; p; p = p->child)
+        if (p->on_invoke == Ground_801C1CD0)
+            p->on_invoke = msl_stage_tick;
+}
+
+#endif
 
 static void Ground_801C1CD0(HSD_GObj* gobj)
 {

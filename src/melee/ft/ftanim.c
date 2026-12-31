@@ -444,6 +444,9 @@ void ftAnim_8006E9B4(Fighter_GObj* gobj)
                 HSD_JObjAnimAll(anim_jobj);
             }
         }
+#ifdef MSL_NATIVE_POSE
+        if (!msl_body_blend(fp, anim_jobj, blend_t, blend_t_inv))
+#endif
         if (blend_t_inv) {
             ftAnim_8006FE9C(fp, FtPart_TransN, blend_t, blend_t_inv);
         } else {
@@ -501,6 +504,17 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
     HSD_JObj* root_jobj = GET_JOBJ(gobj);
     Fighter* fp = GET_FIGHTER(gobj);
     HSD_JObj* anim_jobj = fp->x8AC_animSkeleton;
+    bool body = false;
+#ifdef MSL_NATIVE_POSE
+    if (fp->kind == Fighter_AnimSourceKind(fp) && fp->kind != FTKIND_KIRBY &&
+        msl_body_start(fp, anim_blend_frames ? anim_jobj : root_jobj, anim_start,
+                       anim_rate, Fighter_AnimFlag(fp, 1) != 0, true)) {
+        ftAnim_80070758(anim_blend_frames ? root_jobj : anim_jobj);
+        fp->x8A4_animBlendFrames = anim_blend_frames;
+        fp->x8A8_anim_frame = 0;
+        return;
+    }
+#endif
     ftAnim_80070758(root_jobj);
     ftAnim_80070758(anim_jobj);
     if (anim_blend_frames == 0) {
@@ -508,8 +522,11 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
 #ifdef MSL_NATIVE_POSE
         if (fp->kind == Fighter_AnimSourceKind(fp) &&
             fp->kind != FTKIND_KIRBY) {
-            msl_pose_begin(fp, anim_start, anim_rate,
-                           Fighter_AnimFlag(fp, 1) != 0);
+            body = msl_body_start(fp, root_jobj, anim_start, anim_rate,
+                                  Fighter_AnimFlag(fp, 1) != 0, false);
+            if (!body)
+                msl_pose_begin(fp, anim_start, anim_rate,
+                               Fighter_AnimFlag(fp, 1) != 0);
         } else
 #endif
         {
@@ -524,22 +541,30 @@ void ftAnim_8006EBE8(HSD_GObj* gobj, float anim_start, float anim_rate,
         }
     } else {
         ftAnim_8006FB88(fp, FtPart_TransN, fp->x108_costume_joint->child);
-        ftAnim_8006FE08(fp, true);
-        ftAnim_80070710(anim_jobj, anim_start);
-        ftAnim_80070710(root_jobj, anim_start);
-        if (Fighter_AnimFlag(fp, 1)) {
-            HSD_ForeachAnim(anim_jobj, JOBJ_TYPE, mask, HSD_AObjSetFlags,
-                            AOBJ_ARG_AU, AOBJ_LOOP);
-            HSD_ForeachAnim(root_jobj, JOBJ_TYPE, mask, HSD_AObjSetFlags,
-                            AOBJ_ARG_AU, AOBJ_LOOP);
+#ifdef MSL_NATIVE_POSE
+        if (fp->kind == Fighter_AnimSourceKind(fp) && fp->kind != FTKIND_KIRBY)
+            body = msl_body_start(fp, anim_jobj, anim_start, anim_rate,
+                                  Fighter_AnimFlag(fp, 1) != 0, false);
+        if (!body)
+#endif
+        {
+            ftAnim_8006FE08(fp, true);
+            ftAnim_80070710(anim_jobj, anim_start);
+            ftAnim_80070710(root_jobj, anim_start);
+            if (Fighter_AnimFlag(fp, 1)) {
+                HSD_ForeachAnim(anim_jobj, JOBJ_TYPE, mask, HSD_AObjSetFlags,
+                                AOBJ_ARG_AU, AOBJ_LOOP);
+                HSD_ForeachAnim(root_jobj, JOBJ_TYPE, mask, HSD_AObjSetFlags,
+                                AOBJ_ARG_AU, AOBJ_LOOP);
+            }
+            HSD_ForeachAnim(anim_jobj, JOBJ_TYPE, mask, HSD_AObjSetRate,
+                            AOBJ_ARG_AF, anim_rate);
+            HSD_ForeachAnim(root_jobj, JOBJ_TYPE, mask, HSD_AObjSetRate,
+                            AOBJ_ARG_AF, anim_rate);
         }
-        HSD_ForeachAnim(anim_jobj, JOBJ_TYPE, mask, HSD_AObjSetRate,
-                        AOBJ_ARG_AF, anim_rate);
-        HSD_ForeachAnim(root_jobj, JOBJ_TYPE, mask, HSD_AObjSetRate,
-                        AOBJ_ARG_AF, anim_rate);
     }
 #ifdef MSL_NATIVE_POSE
-    if (fp->kind != FTKIND_KIRBY) {
+    if (!body && fp->kind != FTKIND_KIRBY) {
         msl_pose_compile_body(anim_blend_frames == 0 ? root_jobj : anim_jobj);
     }
 #endif
