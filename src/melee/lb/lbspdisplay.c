@@ -869,7 +869,9 @@ void lb_8001044C(DynamicsDesc* desc, void* colliders_raw, int num_colliders,
     if (cur == NULL) {
         return;
     }
-    if (part > 0xFF) {
+    // A script can hand the solver a suffix entirely past the last
+    // gameplay endpoint.
+    if (part > 0xFF || (unsigned) part >= desc->count) {
         return;
     }
 
@@ -2626,22 +2628,15 @@ void msl_chain_actor(HSD_GObj* g, MslChainQueue* q)
         goto single;
     BoneDynamicsDesc* dyn = fp->dynamic_bone_sets;
     DynamicsDesc* desc = &dyn->dyn_desc;
-    if (!desc->data || dyn->bone_id > 255) {
+    if (!desc->data || dyn->bone_id != 0 || desc->count != 3) {
         goto single;
     }
     struct DynamicsData* x = desc->data;
-    for (int i = 0; i < dyn->bone_id; i++)
-        x = x->next;
-    int n = 0;
     for (struct DynamicsData* j = x; j->next; j = j->next) {
         if (j->desc.lb_unk0.unk_4C * desc->pos.x < 1.0 ||
             j->desc.lb_unk0.unk_50 > 0 || j->desc.lb_unk0.unk_54 != -1)
             goto single;
-        n++;
     }
-
-    if (n != 3)
-        goto single;
     ftColl_8007AF60(g);
     MslChain* job = &q->jobs[q->count++];
     job->owner = &msl_bound;
@@ -2853,9 +2848,9 @@ static inline MslVector3 msl_taxis(MslColumns m, MslVector3 v)
 #undef MSL_VD
 }
 typedef struct {
-    Vec3 pos[4], axis[3], rot[3];
-    int turn[3];
-    float velocity[3];
+    Vec3 pos[3], axis[2], rot[2];
+    int turn[2];
+    float velocity[2];
 } MslSolveOutput;
 static inline Vec3* msl_xyz(Quaternion* q)
 {
@@ -2869,7 +2864,7 @@ static inline Vec3* msl_xyz(Quaternion* q)
         name.z[k] = vtmp.z;                                                    \
     } while (0)
 #define MSL_GET3(name, k) ((Vec3){name.x[k], name.y[k], name.z[k]})
-// A SIMD lane is one independent three-link chain. Advance links in
+// A SIMD lane is one independent two-link chain. Advance links in
 // parent order and keep current bases in registers between links.
 void msl_chain_solve(MslChainQueue* queue)
 {
@@ -2894,7 +2889,7 @@ void msl_chain_solve(MslChainQueue* queue)
         origin.y[k] = q->parent[1][3];
         origin.z[k] = q->parent[2][3];
     }
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         MslVector3 tr = {0}, rt = {0}, saved = {0}, sc = {0}, child = {0},
                    old = {0}, axis = {0};
         __m512 velocity = MSL_SPLAT(0), gravity = MSL_SPLAT(0),
@@ -2983,10 +2978,10 @@ void msl_chain_solve(MslChainQueue* queue)
             out[k].axis[i] = MSL_GET3(axis, k);
             active[k] = active[k]->next;
         }
-        if (i == 2) {
+        if (i == 1) {
             MslVector3 tip = msl_vorigin(mat, child, origin);
             for (int k = 0; k < n; k++)
-                out[k].pos[3] = MSL_GET3(tip, k);
+                out[k].pos[2] = MSL_GET3(tip, k);
         }
     }
     for (int k = 0; k < n; k++) {
@@ -2994,7 +2989,7 @@ void msl_chain_solve(MslChainQueue* queue)
         msl_switch_to(q->owner);
         MslSolveOutput* w = out + k;
         struct DynamicsData* cur = q->first;
-        for (int i = 0; i < 3; i++, cur = cur->next) {
+        for (int i = 0; i < 2; i++, cur = cur->next) {
             HSD_JObj* j = cur->desc.lb_unk0.jobj;
             cur->desc.lb_unk0.unk_2C = w->pos[i];
             cur->desc.lb_unk0.unk_38 = w->axis[i];
@@ -3006,7 +3001,7 @@ void msl_chain_solve(MslChainQueue* queue)
             } else
                 HSD_JObjSetRotationZ(j, w->rot[i].z);
         }
-        cur->desc.lb_unk0.unk_2C = w->pos[3];
+        cur->desc.lb_unk0.unk_2C = w->pos[2];
     }
 }
 #endif

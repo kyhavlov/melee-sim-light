@@ -330,6 +330,21 @@ static int verify_constructed_match(const FighterSpec* fighter, int part_count,
             return -1;
         }
     }
+    if (fp->kind == FTKIND_FOX) {
+        DynamicsDesc* tail = &fp->dynamic_bone_sets[0].dyn_desc;
+        struct DynamicsData* link = tail->data;
+        for (int i = 17; i <= 19; ++i) {
+            if (!link || link->desc.lb_unk0.jobj != fp->parts[i].joint) {
+                fprintf(stderr, "Fox tail missing part %d\n", i);
+                return -1;
+            }
+            link = link->next;
+        }
+        if (tail->count != 3 || link || mask[20]) {
+            fprintf(stderr, "Fox tail must end at part 19\n");
+            return -1;
+        }
+    }
     for (owner = 0; owner < fp->dynamics_num; ++owner) {
         struct DynamicsData* dynamic =
             fp->dynamic_bone_sets[owner].dyn_desc.data;

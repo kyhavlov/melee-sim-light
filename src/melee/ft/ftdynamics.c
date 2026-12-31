@@ -115,13 +115,23 @@ void ftCo_8009CF84(Fighter* fp)
         ssize_t i;
         for (i = 0; i < data->x2C->dynamicsNum; i++) {
             BoneDynamicsDesc* bones = &data->x2C->ftDynamicBones->array[i];
+            DynamicsDesc init = bones->dyn_desc;
+#ifdef MSL_CORE_HOSTED
+            // PlFx.dat x2C, x30 and attack scripts. Only tail parts 17
+            // and 18 carry gameplay geometry. lb_8001044C reads the old
+            // position of the next link and writes its new position from
+            // the parent. Keep 19 as that endpoint. Its rotation and the
+            // tip at 20 have no upstream effect or gameplay reader.
+            if (fp->kind == FTKIND_FOX && bones->bone_id == 17 &&
+                init.count == 4)
+                init.count = 3;
+#endif
             lb_8000FD48(fp->parts[bones->bone_id].joint,
                         &fp->dynamic_bone_sets[i].dyn_desc,
-                        bones->dyn_desc.count);
+                        init.count);
             fp->dynamic_bone_sets[i].bone_id = 0;
             ftCo_8009CB40(fp, i, 1, 0);
-            lb_80011710(&data->x2C->ftDynamicBones->array[i].dyn_desc,
-                        &fp->dynamic_bone_sets[i].dyn_desc);
+            lb_80011710(&init, &fp->dynamic_bone_sets[i].dyn_desc);
         }
     }
 }

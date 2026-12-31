@@ -361,6 +361,10 @@ def derive(name, common, canon):
     node_of_part = {p: n for n, p in enumerate(phys)}
 
     for bone_id, count in dyn:  # chains are linear preorder runs
+        if name == 'fox' and bone_id == 17 and count == 4:
+            # ftCo_8009CF84 retains 19 as the endpoint for part 18.
+            assert not {19, 20} & (mask | bones)
+            count = 3
         n0 = node_of_part[bone_id]
         for n in range(n0, min(n0 + count, len(order))):
             bones.add(part_of_node[n])
