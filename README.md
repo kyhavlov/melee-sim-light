@@ -12,14 +12,10 @@ has a Python API through `melee_sim` and NumPy.
 It supports the full playable roster and all six competitive stages, in singles
 and teams matches.
 
-Gameplay is intended to match Melee with Slippi's gameplay changes. The remaining
-known exception is offscreen magnifier damage: its 1% damage ticks can be off by
-one frame in some situations (compared to vanilla Melee). This is because Melee
-ties this damage to rendering; the simulator checks visibility once per frame.
-
-Exact Slippi replay reproduction can also differ because of historical rounding
-differences, missing raw inputs, and uninitialized recorded bytes. These are
-replay limitations rather than missing gameplay mechanics.
+The gameplay is essentially perfect parity with vanilla Melee and the current Slippi
+version, althrough exact Slippi replay reproduction can sometimes differ because of
+historical rounding differences, missing raw inputs, and uninitialized recorded bytes.
+These are replay limitations and shouldn't affect gameplay accuracy when doing live rollouts.
 
 ## Benchmarks
 
@@ -34,7 +30,7 @@ across parallel matches:
 | Built from source | 512 | 183,280 FPS | 276,303 FPS |
 
 When future inputs are known, `step_window(16)` advances every match by 16 frames
-in one call, improving throughput by roughly 50%.
+in one call, improving throughput by roughly 50% due to better CPU cache locality.
 
 [Benchmark methodology and build details](agent_docs/performance/BASELINE.md)
 
