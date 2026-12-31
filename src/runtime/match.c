@@ -49,7 +49,6 @@
 #define msl_ucf_shield_drop_profile \
     (msl_bound.rules->ucf_shield_drop_profile)
 #define msl_match_frame_count (msl_bound.rules->frame_count)
-#define msl_match_ended (msl_bound.rules->ended)
 #define msl_respawn_reservation_timer                                         \
     (msl_bound.rules->respawn_reservation_timer)
 #define msl_respawn_reservation_character                                     \
@@ -766,49 +765,30 @@ int gm_8016C5C0(int slot)
 
 // CPU-input target selection reads the per-fighter standings through the
 // GObj wrappers. Both forward to the recomputed source standings above.
-// refs/melee/src/melee/gm/gm_16AE.c::{gm_8016C6C0,gm_8016C75C}
+// refs/melee/src/melee/gm/gmvs.c::{gm_8016C6C0,gm_8016C75C}
 s32 gm_8016C6C0(HSD_GObj* arg0)
 {
     return gm_8016C5C0(ftLib_80086BE0(arg0));
 }
 
-// MatchPlayerData::x20 accumulates KOs of non-teammates; team kills fold
-// into the self-destruct/fall columns instead. Retail serves the
-// lbl_8046B6A0.x24C scratch block guarded by the scene pointer, but that
-// scratch is dirtied between reads within a match, so the observable
-// behavior is a LIVE recompute: a playback-Dolphin probe of Nana's first
-// state-10 tick after a KO (fd-falco frame 345) returns the updated count
-// (1), which arms the x88 reaction timer in ftCo_800ADE48. Recompute per
-// call; only CPU-input consumers reach this.
-// refs/melee/src/melee/gm/{gm_16AE.c::gm_8016C75C,gm_1601.c::gm_80166378}
+// CPU input queries the current fighter's opponent KOs (standings x20).
+// Retail refreshes the standings during a match. Nana observes a KO on
+// the next state-10 tick in ftCo_800ADE48, so read the live slot counters.
+// refs/melee/src/melee/gm/{gmvs.c::gm_8016C75C,gm_1601.c::gm_80166378}
 int gm_8016C75C(HSD_GObj* arg0)
 {
     int slot = ftLib_80086BE0(arg0);
+    int kos = 0;
 
-    {
-        int self;
-
-        for (self = 0; self < 6; ++self) {
-            int other;
-            int kos = 0;
-
-            if (Player_GetPlayerSlotType(self) == Gm_PKind_NA) {
-                continue;
-            }
-            for (other = 0; other < 6; ++other) {
-                if (other == self ||
-                    Player_GetPlayerSlotType(other) == Gm_PKind_NA) {
-                    continue;
-                }
-                if (!msl_is_teams ||
-                    Player_GetTeam(other) != Player_GetTeam(self)) {
-                    kos += Player_GetKOsByPlayerIndex(self, other);
-                }
-            }
-            msl_bound.rules->cpu_standings_kos[self] = kos;
+    for (int other = 0; other < 6; ++other) {
+        if (other == slot || Player_GetPlayerSlotType(other) == Gm_PKind_NA) {
+            continue;
+        }
+        if (!msl_is_teams || Player_GetTeam(other) != Player_GetTeam(slot)) {
+            kos += Player_GetKOsByPlayerIndex(slot, other);
         }
     }
-    return msl_bound.rules->cpu_standings_kos[slot];
+    return kos;
 }
 
 // The hosted bootstrap constructs the ordinary versus scene, so the scene
@@ -898,8 +878,6 @@ void gm_80167320(int slot, bool subchar)
     Player_SetHPByIndex(slot, subchar, 0);
     Player_80032070(slot, subchar);
 }
-
-bool msl_core_match_is_over(void) { return msl_match_ended; }
 
 // Source respawn calls these to reset HUD presentation state. They do not
 // publish any fighter, item, stage-collision, or match-rule gameplay data in

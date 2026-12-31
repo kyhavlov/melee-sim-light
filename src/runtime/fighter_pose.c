@@ -4357,12 +4357,6 @@ bool msl_fighter_pose_is_animating(HSD_JObj* joint)
            !(msl_clock(node)->flags & AOBJ_NO_ANIM);
 }
 
-bool msl_fighter_pose_has_animation(const HSD_JObj* joint)
-{
-    MslFighterPoseJoint* node = pose_joint(joint);
-    return node != NULL && is_attached(node);
-}
-
 #ifdef MSL_NATIVE_POSE
 int msl_body_active(HSD_JObj* root)
 {

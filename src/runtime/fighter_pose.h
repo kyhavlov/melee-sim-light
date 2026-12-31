@@ -262,7 +262,6 @@ void msl_fighter_pose_animate_parts(HSD_JObj* root,
 void msl_fighter_pose_animate_parts(HSD_JObj* root);
 #endif
 bool msl_fighter_pose_is_animating(HSD_JObj* joint);
-bool msl_fighter_pose_has_animation(const HSD_JObj* joint);
 bool msl_fighter_pose_tree_is_animating(HSD_JObj* root);
 bool msl_fighter_pose_tree_rewound(HSD_JObj* root);
 float msl_fighter_pose_tree_rate(HSD_JObj* root);

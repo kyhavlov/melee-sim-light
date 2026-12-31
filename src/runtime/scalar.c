@@ -418,11 +418,6 @@ void msl_core_stage_ground_free(void* ground)
     }
 }
 
-StageCallbacks* msl_core_stage_callbacks(void)
-{
-    return msl_bound.match->stage_data->callbacks;
-}
-
 StageData* msl_core_selected_stage_data(void)
 {
     return msl_bound.match->stage_data;
