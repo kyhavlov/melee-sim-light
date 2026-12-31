@@ -1,5 +1,6 @@
 #include "effects.h"
 #include "runtime/context.h"
+#include "runtime/secondary.h"
 
 #include "cm/camera.h"
 #include "ef/efasync.h"
@@ -466,18 +467,20 @@ static void msl_effect_release_model_slot(void* data)
     slot->lifetime = 0;
 }
 
-static void msl_effect_update_model_slot(HSD_GObj* gobj)
+void msl_age_effects(HSD_GObj* gobj)
 {
-    MslCoreEffectModelSlot* slot = gobj->user_data;
-    switch (slot->state_flags) {
-    case EF_STATE_PAUSED:
-        return;
-    case EF_STATE_ENTERING_PAUSE:
-        slot->state_flags = EF_STATE_PAUSED;
-        break;
-    }
-    if (--slot->lifetime == 0) {
-        HSD_GObjPLink_80390228(gobj);
+    while (gobj) {
+        HSD_GObj* next = gobj->next;
+        if (gobj->classifier == HSD_GOBJ_CLASS_EFFECT) {
+            MslCoreEffectModelSlot* slot = gobj->user_data;
+            if (slot->state_flags != EF_STATE_PAUSED) {
+                if (slot->state_flags == EF_STATE_ENTERING_PAUSE)
+                    slot->state_flags = EF_STATE_PAUSED;
+                if (!--slot->lifetime)
+                    HSD_GObjPLink_80390228(gobj);
+            }
+        }
+        gobj = next;
     }
 }
 
@@ -513,7 +516,6 @@ static void msl_effect_spawn_common_model(HSD_GObj* parent, int model_id)
         // efAsync_Dispatch leaves model 0x27 subject to hitlag pauses.
         slot->state_flags = model_id == 0x27 ? EF_STATE_ACTIVE : EF_STATE_ASYNC;
         GObj_InitUserData(gobj, 8, msl_effect_release_model_slot, slot);
-        HSD_GObj_SetupProc(gobj, msl_effect_update_model_slot, 15);
     }
     msl_effect_consume_common_model_start(model_id);
 }

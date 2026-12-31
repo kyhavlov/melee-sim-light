@@ -1,3 +1,4 @@
+#include <MSL/trigf.h>
 #include "camera.static.h"
 
 #include "platform.h"
@@ -720,15 +721,6 @@ void Camera_80029CF8(CameraBounds* bounds, CameraTransformState* transform)
     fov_d = __fmsubs(0.5f, fov_radians, pan_angle);
     HSD_ASSERTMSG(0x4FB, fov_d < (f32) M_PI_2, "fov_d<MTXDegToRad(90.0F)");
 
-    tan_fov_u = tanf(fov_u);
-    vert_frustum_dist =
-        (bounds->y_max - bounds->y_min) / (tan_fov_u + tanf(fov_d));
-    Stage_GetCamBoundsBottomOffset();
-    Stage_GetCamBoundsTopOffset();
-    vert_offset = vert_frustum_dist * tanf(pan_angle);
-    transform->target_interest.y =
-        vert_offset +
-        __fnmsubs(vert_frustum_dist, tan_fov_u, bounds->y_max);
     Stage_UnkSetVec3TCam_Offset(&scroll_offset2);
     mid_x = 0.5f * (bounds->x_min + bounds->x_max);
     {
@@ -750,15 +742,28 @@ void Camera_80029CF8(CameraBounds* bounds, CameraTransformState* transform)
     fov_l = __fmadds(0.5f, fov_radians, pan_angle);
     HSD_ASSERTMSG(0x509, fov_l < (f32) M_PI_2, "fov_l<MTXDegToRad(90.0F)");
 
-    tan_fov_r_aspect = cm_803BCB64.aspect * tanf(fov_r);
-    {
-        f32 tan_fov_l = cm_803BCB64.aspect * tanf(fov_l);
-        horiz_frustum_dist =
-            (bounds->x_max - bounds->x_min) / (tan_fov_r_aspect + tan_fov_l);
-    }
-    Stage_GetCamBoundsLeftOffset();
-    Stage_GetCamBoundsRightOffset();
-    horiz_offset = cm_803BCB64.aspect * (horiz_frustum_dist * tanf(pan_angle));
+    // All six slopes are independent once the target angles are known.
+    float angles[6] = { fov_u, fov_d, pitch_angle, fov_r, fov_l, pan_angle };
+    float tangent[6];
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    float sn[6], cs[6];
+    msl_sincosf_many(angles, sn, cs, 6);
+    for (int i = 0; i < 6; i++)
+        tangent[i] = sn[i] / cs[i];
+#else
+    for (int i = 0; i < 6; i++)
+        tangent[i] = tanf(angles[i]);
+#endif
+    tan_fov_u = tangent[0];
+    vert_frustum_dist =
+        (bounds->y_max - bounds->y_min) / (tan_fov_u + tangent[1]);
+    vert_offset = vert_frustum_dist * tangent[2];
+    transform->target_interest.y = vert_offset +
+        __fnmsubs(vert_frustum_dist, tan_fov_u, bounds->y_max);
+    tan_fov_r_aspect = cm_803BCB64.aspect * tangent[3];
+    horiz_frustum_dist = (bounds->x_max - bounds->x_min) /
+        (tan_fov_r_aspect + cm_803BCB64.aspect * tangent[4]);
+    horiz_offset = cm_803BCB64.aspect * (horiz_frustum_dist * tangent[5]);
     transform->target_interest.x =
         __fnmsubs(horiz_frustum_dist, tan_fov_r_aspect, bounds->x_max) -
         horiz_offset;
@@ -989,21 +994,8 @@ void Camera_8002A768(CameraTransformState* transform, s32 arg1)
     const Vec3* rays = msl_camera_local_rays(
         &cm_WorldForward, half_fov, cm_803BCB64.aspect);
     Vec3* corners[] = { &top_left, &top_right, &bottom_right, &bottom_left };
-    for (unsigned i = 0; i < 4; ++i) {
-        Vec3* point = corners[i];
-        *point = rays[i];
-        lbVector_Rotate(point, 1, pitch_angle);
-        lbVector_Rotate(point, 2, temp_f0);
-        if (point->z < -0.001f) {
-            float factor = -transform->target_position.z / point->z;
-            point->x *= factor;
-            point->y *= factor;
-            point->z *= factor;
-            lbVector_Add(point, &transform->target_position);
-        } else {
-            var_r30 |= 1 << i;
-        }
-    }
+    var_r30 = msl_camera_clip_rays(corners, rays, &transform->target_position,
+                                  pitch_angle, temp_f0);
 
     left_overlap = bottom_overlap = right_overlap = top_overlap = 0.0f;
     if (arg1 != 0) { /// arg1 is always 0

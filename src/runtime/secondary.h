@@ -5,6 +5,14 @@
 
 typedef struct MslChainQueue MslChainQueue;
 
+enum { MSL_ITEM_LINK = 9, MSL_EFFECT_LINK = 11 };
+// Item_8026862C, in source priority order.
+#define MSL_ITEM_PHASES ((1u << 0) | (1u << 1) | (1u << 4) | (1u << 5) |   \
+                         (1u << 9) | (1u << 11) | (1u << 12) | (1u << 13) |  \
+                         (1u << 14) | (1u << 16))
+void msl_age_effects(HSD_GObj*);
+void msl_items(HSD_GObjContext*, HSD_GObj*, unsigned);
+void msl_run_events(HSD_GObjContext*, u64, HSD_GObjProc*);
 void msl_run_gameplay(HSD_GObjContext*, u64);
 void msl_run_secondary(HSD_GObjContext*, u64);
 void msl_chain_stage(HSD_GObjContext*, uint64_t, MslChainQueue*);

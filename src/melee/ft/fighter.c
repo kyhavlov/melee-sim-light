@@ -15,6 +15,12 @@
 #include "ftcommon.h"
 #include "ftdrawcommon.h"
 #include "ftdynamics.h"
+#include "ftdevice.h"
+#include <baselib/gobjplink.h>
+#include "runtime/secondary.h"
+#if defined(__AVX512F__)
+#include <immintrin.h>
+#endif
 #include "ftlib.h"
 #include "ftparts.h"
 #include "placeholder.h"
@@ -1618,60 +1624,205 @@ void Fighter_ChangeMotionState(Fighter_GObj* gobj, FtMotionId msid,
     }
 }
 
-void Fighter_8006A1BC(Fighter_GObj* gobj)
+static __attribute__((noinline)) void msl_expire(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
-
-    if (!fp->x221F_b3) {
-        if (fp->dmg.x1954 > 0.0f) {
-            fp->dmg.x1954 -= 1.0f;
-            if (fp->dmg.x1954 <= 0.0f) {
-                fp->dmg.x1954 = 0.0f;
-                if (!fp->allow_sdi && !fp->x2219_b7) {
-                    Fighter_8006D10C(gobj);
-                }
+    HSD_GObj* gobj = fp->gobj;
+    if (fp->dmg.x1954 > 0.0f) {
+        fp->dmg.x1954 -= 1.0f;
+        if (fp->dmg.x1954 <= 0.0f) {
+            fp->dmg.x1954 = 0.0f;
+            if (!fp->allow_sdi && !fp->x2219_b7) {
+                Fighter_8006D10C(gobj);
             }
         }
+    }
 
-        if (fp->x221A_b1) {
-            Fighter_8006CFE0(gobj);
-            fp->x221A_b1 = 0;
-        }
+    if (fp->x221A_b1) {
+        Fighter_8006CFE0(gobj);
+        fp->x221A_b1 = 0;
+    }
 
-        if (fp->dmg.x195c_hitlag_frames > 0.0f) {
-            fp->dmg.x195c_hitlag_frames -= 1.0f;
-            if (fp->dmg.x195c_hitlag_frames <= 0.0f) {
-                fp->dmg.x195c_hitlag_frames = 0.0f;
-                if (fp->x221A_b3) {
-                    ftCo_80090718(fp);
-                    fp->x221A_b3 = 0;
-                }
-                if ((!fp->dmg.x1954) && !fp->x2219_b7) {
-                    Fighter_8006D10C(gobj);
-                }
-                fp->allow_sdi = 0;
+    if (fp->dmg.x195c_hitlag_frames > 0.0f) {
+        fp->dmg.x195c_hitlag_frames -= 1.0f;
+        if (fp->dmg.x195c_hitlag_frames <= 0.0f) {
+            fp->dmg.x195c_hitlag_frames = 0.0f;
+            if (fp->x221A_b3) {
+                ftCo_80090718(fp);
+                fp->x221A_b3 = 0;
             }
+            if ((!fp->dmg.x1954) && !fp->x2219_b7) {
+                Fighter_8006D10C(gobj);
+            }
+            fp->allow_sdi = 0;
         }
-        ftCo_800C37A0(gobj);
+    }
+    ftCo_800C37A0(gobj);
 
-        while (fp->x200C != 0) {
-            Fighter_SuperMushroomApply(gobj);
-            fp->x200C--;
-        }
+    while (fp->x200C != 0) {
+        Fighter_SuperMushroomApply(gobj);
+        fp->x200C--;
+    }
 
-        while (fp->x2010 != 0) {
-            Fighter_PoisonMushroomApply(gobj);
-            fp->x2010--;
-        }
-
-        ft_800819A8(gobj);
-        fp->x2219_b6 = fp->x2219_b5;
+    while (fp->x2010 != 0) {
+        Fighter_PoisonMushroomApply(gobj);
+        fp->x2010--;
     }
 }
 
-void Fighter_8006A360(Fighter_GObj* gobj)
+// Fighter_8006A1BC
+static inline void msl_tick_hitlag(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
+
+    if (fp->x221F_b3)
+        return;
+    if (__builtin_expect((fp->dmg.x1954 > 0.0f) |
+                         (fp->dmg.x195c_hitlag_frames > 0.0f) |
+                         fp->x221A_b1 | fp->dmg.x18F4 | fp->x200C | fp->x2010, 0))
+        msl_expire(fp);
+    ft_800819A8(gobj);
+    fp->x2219_b6 = fp->x2219_b5;
+}
+
+static __attribute__((noinline)) void msl_tick_status(Fighter* fp)
+{
+    HSD_GObj* gobj = fp->gobj;
+    if (fp->x1990) {
+        fp->x1990--;
+        if (fp->x1990 == 0 && !fp->x2221_b0) {
+            fp->x198C = fp->x1994 != 0 ? 1 : 0;
+
+            if (ftCo_800C0694(fp) == 9) {
+                ftCo_800C0200(fp, 9);
+            }
+        }
+    }
+
+    if (fp->x1994) {
+        fp->x1994--;
+        if (fp->x1994 == 0) {
+            fp->x198C = (fp->x2221_b0 || fp->x1990 != 0) ? 2 : 0;
+
+            if (ftCo_800C0694(fp) == 9) {
+                ftCo_800C0200(fp, 9);
+            }
+        }
+    }
+
+    if (fp->x221D_b6) {
+        if (fp->x2004) {
+            fp->x2004--;
+            if (fp->x2004 == 0) {
+                fp->x221D_b6 = 0;
+                if (ftCo_800C0694(fp) == 0x6B) {
+                    ftCo_800C0200(fp, 0x6B);
+                }
+            } else if (fp->x2004 == it_8026B588()) {
+                ft_800880D8(fp);
+            }
+        }
+    }
+
+    if (fp->x2220_b5 || fp->x2220_b6) {
+        if (fp->x2008) {
+            fp->x2008--;
+        }
+
+        if (fp->x2008 == 0) {
+            if (fp->x2220_b5) {
+                Fighter_SuperMushroomEnd(gobj);
+            } else if (fp->x2220_b6) {
+                Fighter_PoisonMushroomEnd(gobj);
+            }
+        }
+    }
+
+    if (fp->x197C) {
+        if (fp->x2014) {
+            fp->x2014--;
+            if (fp->x2014 == 0) {
+                ftCommon_8007F8E8(gobj);
+                Item_8026A8EC(fp->x197C);
+                ftCommon_8007F9B4(gobj);
+            }
+        }
+    }
+
+    if (fp->is_metal && fp->metal_timer != 0) {
+        fp->metal_timer--;
+        if (fp->metal_timer == 0 || fp->metal_health <= 0) {
+            // Exit fighter metal mode
+            ftCo_800C8540(gobj);
+        }
+    }
+
+    if (fp->x2227_b3) {
+        if (fp->x2034) {
+            fp->x2034--;
+            if (!fp->x2034 || fp->x2038 <= 0) {
+                ftCo_800C9034(gobj);
+                return;
+            }
+        }
+    }
+
+    if (fp->x1980) {
+        fp->x2018--;
+        fp->x201C--;
+
+        if (fp->x201C == 0) {
+            Fighter_TakeDamage_8006CC7C(fp,
+                                        p_ftCommonData->x6F4_unkDamage);
+            fp->x201C = p_ftCommonData->x6F8;
+        }
+
+        if (fp->x2018 <= 0) {
+            Vec3 vec = Fighter_803B7488;
+
+            ftCommon_8007F8E8(gobj);
+            Item_8026ABD8(fp->x1980, &vec, 0.0f);
+            ftCommon_8007FF74(gobj);
+        }
+    }
+
+    if (fp->x2226_b4) {
+        if (fp->x2030) {
+            fp->x2030--;
+            if (fp->x2030 == 0) {
+                ftCo_800C8A64(gobj);
+                return;
+            }
+            if (!fp->x2226_b3 && fp->x2030 == p_ftCommonData->x7D0 &&
+                ftCo_800C8B2C(fp, 0x7D, 0))
+            {
+                fp->x2226_b7 = 1;
+            }
+        }
+    }
+
+    if (fp->x2221_b4) {
+        if (fp->x2104) {
+            fp->x2104--;
+            if (fp->x2104 == 0) {
+                fp->x2221_b4 = false;
+
+                if (fp->item_gobj &&
+                    itGetKind(fp->item_gobj) == It_Kind_Peach_Parasol)
+                {
+                    fp->x2221_b5 = true;
+                    ftCo_800968C8(gobj);
+                } else {
+                    ftCo_80095744(gobj, 0);
+                }
+            }
+        }
+    }
+}
+
+// Fighter_8006A360
+static inline void msl_tick_time(Fighter* fp)
+{
+    Fighter_GObj* gobj = fp->gobj;
 
     if (!fp->x221F_b3) {
         fp->pos_delta.x = fp->cur_pos.x - fp->prev_pos.x;
@@ -1689,136 +1840,11 @@ void Fighter_8006A360(Fighter_GObj* gobj)
             }
         }
 
-        if (fp->x1990) {
-            fp->x1990--;
-            if (fp->x1990 == 0 && !fp->x2221_b0) {
-                fp->x198C = fp->x1994 != 0 ? 1 : 0;
-
-                if (ftCo_800C0694(fp) == 9) {
-                    ftCo_800C0200(fp, 9);
-                }
-            }
-        }
-
-        if (fp->x1994) {
-            fp->x1994--;
-            if (fp->x1994 == 0) {
-                fp->x198C = (fp->x2221_b0 || fp->x1990 != 0) ? 2 : 0;
-
-                if (ftCo_800C0694(fp) == 9) {
-                    ftCo_800C0200(fp, 9);
-                }
-            }
-        }
-
-        if (fp->x221D_b6) {
-            if (fp->x2004) {
-                fp->x2004--;
-                if (fp->x2004 == 0) {
-                    fp->x221D_b6 = 0;
-                    if (ftCo_800C0694(fp) == 0x6B) {
-                        ftCo_800C0200(fp, 0x6B);
-                    }
-                } else if (fp->x2004 == it_8026B588()) {
-                    ft_800880D8(fp);
-                }
-            }
-        }
-
-        if (fp->x2220_b5 || fp->x2220_b6) {
-            if (fp->x2008) {
-                fp->x2008--;
-            }
-
-            if (fp->x2008 == 0) {
-                if (fp->x2220_b5) {
-                    Fighter_SuperMushroomEnd(gobj);
-                } else if (fp->x2220_b6) {
-                    Fighter_PoisonMushroomEnd(gobj);
-                }
-            }
-        }
-
-        if (fp->x197C) {
-            if (fp->x2014) {
-                fp->x2014--;
-                if (fp->x2014 == 0) {
-                    ftCommon_8007F8E8(gobj);
-                    Item_8026A8EC(fp->x197C);
-                    ftCommon_8007F9B4(gobj);
-                }
-            }
-        }
-
-        if (fp->is_metal && fp->metal_timer != 0) {
-            fp->metal_timer--;
-            if (fp->metal_timer == 0 || fp->metal_health <= 0) {
-                // Exit fighter metal mode
-                ftCo_800C8540(gobj);
-            }
-        }
-
-        if (fp->x2227_b3) {
-            if (fp->x2034) {
-                fp->x2034--;
-                if (!fp->x2034 || fp->x2038 <= 0) {
-                    ftCo_800C9034(gobj);
-                    return;
-                }
-            }
-        }
-
-        if (fp->x1980) {
-            fp->x2018--;
-            fp->x201C--;
-
-            if (fp->x201C == 0) {
-                Fighter_TakeDamage_8006CC7C(fp,
-                                            p_ftCommonData->x6F4_unkDamage);
-                fp->x201C = p_ftCommonData->x6F8;
-            }
-
-            if (fp->x2018 <= 0) {
-                Vec3 vec = Fighter_803B7488;
-
-                ftCommon_8007F8E8(gobj);
-                Item_8026ABD8(fp->x1980, &vec, 0.0f);
-                ftCommon_8007FF74(gobj);
-            }
-        }
-
-        if (fp->x2226_b4) {
-            if (fp->x2030) {
-                fp->x2030--;
-                if (fp->x2030 == 0) {
-                    ftCo_800C8A64(gobj);
-                    return;
-                }
-                if (!fp->x2226_b3 && fp->x2030 == p_ftCommonData->x7D0 &&
-                    ftCo_800C8B2C(fp, 0x7D, 0))
-                {
-                    fp->x2226_b7 = 1;
-                }
-            }
-        }
-
-        if (fp->x2221_b4) {
-            if (fp->x2104) {
-                fp->x2104--;
-                if (fp->x2104 == 0) {
-                    fp->x2221_b4 = false;
-
-                    if (fp->item_gobj &&
-                        itGetKind(fp->item_gobj) == It_Kind_Peach_Parasol)
-                    {
-                        fp->x2221_b5 = true;
-                        ftCo_800968C8(gobj);
-                    } else {
-                        ftCo_80095744(gobj, 0);
-                    }
-                }
-            }
-        }
+        if (__builtin_expect(fp->x1990 | fp->x1994 | fp->x221D_b6 |
+                             fp->x2220_b5 | fp->x2220_b6 | !!fp->x197C |
+                             fp->is_metal | fp->x2227_b3 | !!fp->x1980 |
+                             fp->x2226_b4 | fp->x2221_b4, 0))
+            msl_tick_status(fp);
 
         if (!fp->x221F_b4 && Camera_80031144() == 1.0f) {
             if (fp->dmg.x1830_percent < p_ftCommonData->x7B0) {
@@ -1919,13 +1945,14 @@ void Fighter_8006A360(Fighter_GObj* gobj)
                                      msl_profile_cycles() - started);
             }
 #endif
-            ftCo_800D71D8(gobj);
+            if (fp->x209C) ftCo_800D71D8(gobj);
             ftColl_800764DC(gobj);
 
             if (!fp->x221C_b6) {
                 pl_800411C4(fp->player_id, fp->x221F_b4);
             }
-            ftCo_800DEF38(gobj);
+            if (fp->smash_attrs.state == SmashState_Charging || fp->smash_attrs.state == 4)
+                ftCo_800DEF38(gobj);
 
             if (fp->anim_cb) {
 #ifdef MSL_SUBSYSTEM_PROFILE
@@ -1944,9 +1971,10 @@ void Fighter_8006A360(Fighter_GObj* gobj)
     }
 }
 
-void Fighter_8006ABA0(Fighter_GObj* gobj)
+// Fighter_8006ABA0
+static inline void msl_tick_cpu(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
     if (!fp->x221F_b3 && ftCo_800A2040(fp)) {
         ftCo_800B3900(gobj);
     }
@@ -1966,41 +1994,95 @@ static bool msl_fighter_cpu_input_live(void)
 }
 #endif
 
-/// https://decomp.me/scratch/A7CgG
+// Live groups of controller counters in Fighter. Each group consumes the
+// state at a different boundary. Hitlag latches edges but freezes commands.
+static inline void msl_count_inputs(u8* age, unsigned n, unsigned pressed)
+{
+    for (unsigned i = 0; i < n; ++i)
+        age[i] = pressed & (1u << i) ? 0 : age[i] + (age[i] != 255);
+}
+
 void Fighter_UnkIncrementCounters_8006ABEC(Fighter_GObj* gobj)
 {
     Fighter* fp = GET_FIGHTER(gobj);
-
-    if (ftCo_Jump_GetInput(gobj)) {
+    // ftCo_Attack100.c::ftCo_800D6928, ftCo_800D688C, ftCo_800D67C4
+    // and ftCo_SpecialS.c::ftCo_SpecialS_HasInput. Diagonals can set
+    // multiple commands. The up and down tests differ at equality.
+    unsigned command = !!ftCo_Jump_GetInput(gobj);
+    if (command)
         fp->x68A = fp->x685;
-        fp->x685 = 0;
-    } else if (fp->x685 < 0xFF) {
-        fp->x685++;
+    if (fp->input.x668 & HSD_PAD_B) {
+        float x = ABS(fp->input.lstick.x);
+        float y = fp->input.lstick.y;
+        if (y >= p_ftCommonData->x21C) {
+            fp->x68B = fp->x686;
+            command |= 2;
+        }
+        command |= (y < -p_ftCommonData->x21C) << 2;
+        command |= (x >= p_ftCommonData->x218) << 3;
+        command |= ((x < p_ftCommonData->x218) &
+                    (ABS(y) < p_ftCommonData->x21C)) << 4;
     }
+    msl_count_inputs(fp->msl_commands, 5, command);
+}
 
-    if (ftCo_800D6928(fp)) {
-        fp->x68B = fp->x686;
-        fp->x686 = 0;
-    } else if (fp->x686 < 0xFF) {
-        fp->x686++;
-    }
+static inline u8 msl_age(u8 v)
+{
+    return (u8)(v + 1) == 255 ? 254 : (u8)(v + 1);
+}
 
-    if (ftCo_800D688C(fp)) {
-        fp->x687 = 0;
-    } else if (fp->x687 < 0xFF) {
-        fp->x687++;
+static inline void msl_axis(u8* age, int current, int prior, bool trigger)
+{
+    if (current && current != prior) {
+        age[0] = age[1] = age[2] = 0;
+        if (trigger)
+            age[3] = 0;
+    } else {
+        age[2] = msl_age(age[2]);
+        age[0] = current ? msl_age(age[0]) : 254;
+        age[1] = current ? msl_age(age[1]) : 254;
+        age[3] = current ? msl_age(age[3]) : 254;
     }
-    if (ftCo_SpecialS_HasInput(fp)) {
-        fp->x688 = 0;
-    } else if (fp->x688 < 0xFF) {
-        fp->x688++;
-    }
+}
 
-    if (ftCo_800D67C4(fp)) {
-        fp->x689 = 0;
-    } else if (fp->x689 < 0xFF) {
-        fp->x689++;
-    }
+static inline int msl_direction(float x, float threshold)
+{
+    return x >= threshold ? 1 : x <= -threshold ? -1 : 0;
+}
+
+static inline void msl_pad_edges(Fighter* fp)
+{
+    const ftCommonData* c = p_ftCommonData;
+    int x = msl_direction(fp->input.lstick.x, c->x8_someStickThreshold);
+    int y = msl_direction(fp->input.lstick.y, c->xC);
+    int px = msl_direction(fp->input.lstick1.x, c->x8_someStickThreshold);
+    int py = msl_direction(fp->input.lstick1.y, c->xC);
+    if (x && x != px)
+        fp->x2228_b7 = x > 0;
+    if (y && y != py)
+        fp->x2229_b0 = y < 0;
+    msl_axis(fp->msl_axes, x, px, false);
+    msl_axis(fp->msl_axes + 4, y, py, false);
+    if (lb_8000D148(fp->input.lstick1.x, fp->input.lstick1.y,
+                    fp->input.lstick.x, fp->input.lstick.y,
+                    0.0f, 0.0f, c->x8_someStickThreshold))
+        fp->x67A_y = fp->x679_x = 0;
+    // UCF uses the unsnapped stick timers before it publishes cardinals.
+#ifdef MSL_CORE_HOSTED
+    msl_ucf_apply_pad_buffer(fp);
+#endif
+    msl_axis(fp->msl_axes + 8, fp->input.x650 >= c->x18,
+             fp->input.x654 >= c->x18, true);
+    u32 b = fp->input.x668;
+    unsigned edge = ((b & HSD_PAD_AB) >> 8) | (!!(b & HSD_PAD_XY) << 2) |
+                    ((b >> 31) << 3) | (!!(b & (HSD_PAD_L | HSD_PAD_R)) << 4) |
+                    (!!(b & HSD_PAD_DPADUP) << 5) |
+                    (!!(b & HSD_PAD_DPADDOWN) << 6);
+    if (edge & 1)
+        fp->x683 = fp->x67C;
+    if (edge & 16)
+        fp->x684 = fp->x680;
+    msl_count_inputs(fp->msl_edges, 7, edge);
 }
 
 #define SET_STICKS(stick_x, stick_y, x, y)                                    \
@@ -2027,9 +2109,54 @@ static void Fighter_Spaghetti_8006AD10_Inner1(Fighter* fp)
     }
 }
 
-void Fighter_Spaghetti_8006AD10(Fighter_GObj* gobj)
+static inline void msl_finish_control(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    HSD_GObj* gobj = fp->gobj;
+    if (fp->x221D_b4 || fp->x2224_b2 || gm_801A45E8(2)) {
+        fp->input.x630 = fp->input.lstick.x;
+        fp->input.x634 = fp->input.lstick.y;
+        fp->input.x648 = fp->input.cstick.x;
+        fp->input.x64C = fp->input.cstick.y;
+        fp->input.x658 = fp->input.x650;
+        fp->input.x664 = fp->input.held_inputs;
+        fp->x221D_b3 = 0;
+
+        Fighter_UnkInitLoad_80068914_Inner1(gobj);
+    }
+
+    if (!fp->x2219_b5) {
+        if (fp->x1980) {
+            ftCommon_8007FFD8(fp, p_ftCommonData->x6FC);
+        }
+        if (fp->smash_attrs.state == SmashState_PreCharge || fp->smash_attrs.state == SmashState_Charging)
+            ftCo_800DF0D0(gobj);
+        ftCommon_8008031C(gobj);
+        Fighter_UnkIncrementCounters_8006ABEC(gobj);
+
+        HSD_GObjEvent callback =
+#ifdef MSL_CORE_HOSTED
+            fp->msl_action->input_cb;
+#else
+            fp->input_cb;
+#endif
+        if (callback) {
+#ifdef MSL_SUBSYSTEM_PROFILE
+            uint64_t started = msl_profile_cycles();
+#endif
+            callback(gobj);
+#ifdef MSL_SUBSYSTEM_PROFILE
+            msl_profile_add(MSL_PROFILE_INPUT_ACTION_CALLBACK,
+                                 msl_profile_cycles() - started);
+#endif
+        }
+    }
+
+}
+
+// Fighter_Spaghetti_8006AD10
+static inline void msl_tick_control(Fighter* fp)
+{
+    Fighter_GObj* gobj = fp->gobj;
     bool cpu_input;
     float tempf1;
     float tempf0;
@@ -2154,249 +2281,10 @@ void Fighter_Spaghetti_8006AD10(Fighter_GObj* gobj)
 #endif
             Fighter_Spaghetti_8006AD10_Inner1(fp);
 
-            // Fighter_ClampSpecificValue
-            fp->x676_x++;
-            if (fp->x676_x > 0xFE) {
-                fp->x676_x = 0xFE;
-            }
-
-            if (fp->input.lstick.x >= p_ftCommonData->x8_someStickThreshold) {
-                if (fp->input.lstick1.x >=
-                    p_ftCommonData->x8_someStickThreshold)
-                {
-                    // Fighter_ClampThreeValues
-                    fp->x670_timer_lstick_tilt_x++;
-                    if (fp->x670_timer_lstick_tilt_x > 0xFE) {
-                        fp->x670_timer_lstick_tilt_x = 0xFE;
-                    }
-                    fp->x673++;
-                    if (fp->x673 > 0xFE) {
-                        fp->x673 = 0xFE;
-                    }
-                    fp->x679_x++;
-                    if (fp->x679_x > 0xFE) {
-                        fp->x679_x = 0xFE;
-                    }
-                } else {
-                    fp->x676_x = 0;
-                    fp->x673 = 0;
-                    fp->x670_timer_lstick_tilt_x = 0;
-                    fp->x2228_b7 = 1;
-                }
-            } else if (fp->input.lstick.x <=
-                       -p_ftCommonData->x8_someStickThreshold)
-            {
-                if (fp->input.lstick1.x <=
-                    -p_ftCommonData->x8_someStickThreshold)
-                {
-                    // Fighter_ClampThreeValues
-                    fp->x670_timer_lstick_tilt_x++;
-                    if (fp->x670_timer_lstick_tilt_x > 0xFE) {
-                        fp->x670_timer_lstick_tilt_x = 0xFE;
-                    }
-                    fp->x673++;
-                    if (fp->x673 > 0xFE) {
-                        fp->x673 = 0xFE;
-                    }
-                    fp->x679_x++;
-                    if (fp->x679_x > 0xFE) {
-                        fp->x679_x = 0xFE;
-                    }
-                } else {
-                    fp->x676_x = 0;
-                    fp->x673 = 0;
-                    fp->x670_timer_lstick_tilt_x = 0;
-                    fp->x2228_b7 = 0;
-                }
-            } else {
-                fp->x679_x = 0xFEU;
-                fp->x673 = 0xFEU;
-                fp->x670_timer_lstick_tilt_x = 0xFEU;
-            }
-
-            // Fighter_ClampSpecificValue
-            fp->x677_y++;
-            if (fp->x677_y > 0xFE) {
-                fp->x677_y = 0xFE;
-            }
-
-            if (fp->input.lstick.y >= p_ftCommonData->xC) {
-                if (fp->input.lstick1.y >= p_ftCommonData->xC) {
-                    // Fighter_ClampThreeValues
-                    fp->x671_timer_lstick_tilt_y++;
-                    if (fp->x671_timer_lstick_tilt_y > 0xFE) {
-                        fp->x671_timer_lstick_tilt_y = 0xFE;
-                    }
-                    fp->x674++;
-                    if (fp->x674 > 0xFE) {
-                        fp->x674 = 0xFE;
-                    }
-                    fp->x67A_y++;
-                    if (fp->x67A_y > 0xFE) {
-                        fp->x67A_y = 0xFE;
-                    }
-                } else {
-                    fp->x677_y = 0;
-                    fp->x674 = 0;
-                    fp->x671_timer_lstick_tilt_y = 0;
-                    fp->x2229_b0 = 0;
-                }
-            } else if (fp->input.lstick.y <= -p_ftCommonData->xC) {
-                if (fp->input.lstick1.y <= -p_ftCommonData->xC) {
-                    // Fighter_ClampThreeValues
-                    fp->x671_timer_lstick_tilt_y++;
-                    if (fp->x671_timer_lstick_tilt_y > 0xFE) {
-                        fp->x671_timer_lstick_tilt_y = 0xFE;
-                    }
-                    fp->x674++;
-                    if (fp->x674 > 0xFE) {
-                        fp->x674 = 0xFE;
-                    }
-                    fp->x67A_y++;
-                    if (fp->x67A_y > 0xFE) {
-                        fp->x67A_y = 0xFE;
-                    }
-                } else {
-                    fp->x677_y = 0;
-                    fp->x674 = 0;
-                    fp->x671_timer_lstick_tilt_y = 0;
-                    fp->x2229_b0 = 1;
-                }
-            } else {
-                fp->x67A_y = 0xFE;
-                fp->x674 = 0xFE;
-                fp->x671_timer_lstick_tilt_y = 0xFE;
-            }
-
-            if (lb_8000D148(fp->input.lstick1.x, fp->input.lstick1.y,
-                            fp->input.lstick.x, fp->input.lstick.y, 0.0f, 0.0f,
-                            p_ftCommonData->x8_someStickThreshold))
-            {
-                fp->x67A_y = 0;
-                fp->x679_x = 0;
-            }
-
-#ifdef MSL_CORE_HOSTED
-            // UCF 0.84 pad-buffer/cardinal injection at
-            // Fighter_Spaghetti_8006AD10+0x750 (GALE01 0x8006B460).
-            msl_ucf_apply_pad_buffer(fp);
-#endif
-
-            // Fighter_ClampSpecificValue
-            fp->x678++;
-            if (fp->x678 > 0xFE) {
-                fp->x678 = 0xFE;
-            }
-
-            if (fp->input.x650 >= p_ftCommonData->x18) {
-                if (fp->input.x654 >= p_ftCommonData->x18) {
-                    // Fighter_ClampThreeValues
-                    fp->x672_input_timer_counter++;
-                    if (fp->x672_input_timer_counter > 0xFE) {
-                        fp->x672_input_timer_counter = 0xFE;
-                    }
-                    fp->x675++;
-                    if (fp->x675 > 0xFE) {
-                        fp->x675 = 0xFE;
-                    }
-                    fp->x67B++;
-                    if (fp->x67B > 0xFE) {
-                        fp->x67B = 0xFE;
-                    }
-                } else {
-                    fp->x67B = 0;
-                    fp->x678 = 0;
-                    fp->x675 = 0;
-                    fp->x672_input_timer_counter = 0;
-                }
-            } else {
-                fp->x67B = 0xFE;
-                fp->x675 = 0xFE;
-                fp->x672_input_timer_counter = 0xFE;
-            }
-
-            if (fp->input.x668 & HSD_PAD_A) {
-                fp->x683 = fp->x67C;
-                fp->x67C = 0;
-            } else if (fp->x67C < 0xFF) {
-                fp->x67C++;
-            }
-
-            if (fp->input.x668 & HSD_PAD_B) {
-                fp->x67D = 0;
-            } else if (fp->x67D < 0xFF) {
-                fp->x67D++;
-            }
-
-            if (fp->input.x668 & HSD_PAD_XY) {
-                fp->x67E = 0;
-            } else if (fp->x67E < 0xFF) {
-                fp->x67E++;
-            }
-
-            if (fp->input.x668 & HSD_PAD_DPADUP) {
-                fp->x681 = 0;
-            } else if (fp->x681 < 0xFF) {
-                fp->x681++;
-            }
-
-            if (fp->input.x668 & HSD_PAD_DPADDOWN) {
-                fp->x682 = 0;
-            } else if (fp->x682 < 0xFF) {
-                fp->x682++;
-            }
-
-            if (fp->input.x668 & HSD_PAD_LR) {
-                fp->x67F = 0;
-            } else if (fp->x67F < 0xFF) {
-                fp->x67F++;
-            }
-
-            if (fp->input.x668 & (HSD_PAD_L | HSD_PAD_R)) {
-                fp->x684 = fp->x680;
-                fp->x680 = 0;
-            } else if (fp->x680 < 0xFF) {
-                fp->x680++;
-            }
+            msl_pad_edges(fp);
         }
 
-        if (fp->x221D_b4 || fp->x2224_b2 || gm_801A45E8(2)) {
-            fp->input.x630 = fp->input.lstick.x;
-            fp->input.x634 = fp->input.lstick.y;
-            fp->input.x648 = fp->input.cstick.x;
-            fp->input.x64C = fp->input.cstick.y;
-            fp->input.x658 = fp->input.x650;
-            fp->input.x664 = fp->input.held_inputs;
-            fp->x221D_b3 = 0;
-
-            Fighter_UnkInitLoad_80068914_Inner1(gobj);
-        }
-
-        if (!fp->x2219_b5) {
-            if (fp->x1980) {
-                ftCommon_8007FFD8(fp, p_ftCommonData->x6FC);
-            }
-            ftCo_800DF0D0(gobj);
-            ftCommon_8008031C(gobj);
-            Fighter_UnkIncrementCounters_8006ABEC(gobj);
-
-            HSD_GObjEvent callback =
-#ifdef MSL_CORE_HOSTED
-                fp->msl_action->input_cb;
-#else
-                fp->input_cb;
-#endif
-            if (callback) {
-#ifdef MSL_SUBSYSTEM_PROFILE
-                uint64_t started = msl_profile_cycles();
-#endif
-                callback(gobj);
-#ifdef MSL_SUBSYSTEM_PROFILE
-                msl_profile_add(MSL_PROFILE_INPUT_ACTION_CALLBACK,
-                                     msl_profile_cycles() - started);
-#endif
-            }
-        }
+        msl_finish_control(fp);
     }
 }
 
@@ -2407,7 +2295,6 @@ void Fighter_Spaghetti_8006AD10(Fighter_GObj* gobj)
         float c = 0;                                                          \
         vecLocal->x = vecLocal->y = vecLocal->z = c;                          \
     } while (0)
-
 
 #ifdef MSL_CORE_HOSTED
 // The common movement programs are selected by ftData_MotionStateList.
@@ -2485,9 +2372,281 @@ static inline void msl_move_fighter(Fighter* fp, enum MslDrive drive)
 }
 #endif
 
-void Fighter_procUpdate(Fighter_GObj* gobj)
+static __attribute__((noinline)) void msl_tick_impulse(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
+    float kb_vel_x, kb_vel_y, atkShieldKB_X;
+    Vec3* p_kb_vel = &fp->x8c_kb_vel;
+    if ((kb_vel_x = p_kb_vel->x) != 0 || p_kb_vel->y != 0) {
+        if (fp->ground_or_air == GA_Air) {
+            kb_vel_x = p_kb_vel->x;
+            kb_vel_y = p_kb_vel->y;
+
+            if (fp->x2228_b2) {
+                p_kb_vel->x =
+                    ftCommon_8007CD6C(p_kb_vel->x, ftCommon_8007CDA4(fp));
+                ;
+                p_kb_vel->y =
+                    ftCommon_8007CD6C(p_kb_vel->y, ftCommon_8007CDF8(fp));
+                ;
+            } else {
+                float kb_angle = atan2f(kb_vel_y, kb_vel_x);
+
+#ifdef MSL_CORE_HOSTED
+                // GALE01 0x8006B938 fuses X² into the rounded Y² before
+                // the Gekko square root and the final zero clamp.
+                if (msl_gekko_sqrtf(__fmadds(kb_vel_x, kb_vel_x,
+                                            kb_vel_y * kb_vel_y)) <
+                    p_ftCommonData->x204_knockbackFrameDecay)
+#else
+                if (sqrtf(kb_vel_x * kb_vel_x + kb_vel_y * kb_vel_y) <
+                    p_ftCommonData->x204_knockbackFrameDecay)
+#endif
+                {
+                    p_kb_vel->x = p_kb_vel->y = 0;
+                } else {
+#ifdef MSL_CORE_HOSTED
+                    // Original DOL 0x8006B9C8/0x8006B9E4 uses fnmsubs;
+                    // the hosted GCC build otherwise rounds the
+                    // multiply before the subtract.
+                    p_kb_vel->x = msl_dolphin_fnmsubs(
+                        p_ftCommonData->x204_knockbackFrameDecay,
+                        cosf(kb_angle), p_kb_vel->x);
+                    p_kb_vel->y = msl_dolphin_fnmsubs(
+                        p_ftCommonData->x204_knockbackFrameDecay,
+                        sinf(kb_angle), p_kb_vel->y);
+#else
+                    p_kb_vel->x -=
+                        p_ftCommonData->x204_knockbackFrameDecay *
+                        cosf(kb_angle);
+                    p_kb_vel->y -=
+                        p_ftCommonData->x204_knockbackFrameDecay *
+                        sinf(kb_angle);
+#endif
+                }
+            }
+
+            fp->xF0_ground_kb_vel = 0;
+        } else {
+            Vec3* pNormal = &fp->coll_data.floor.normal;
+            struct ftCo_DatAttrs* pAttr;
+
+            if (fp->xF0_ground_kb_vel == 0) {
+                fp->xF0_ground_kb_vel = kb_vel_x;
+            }
+
+            pAttr = &fp->co_attrs;
+            ftCommon_8007CCA0(
+                fp,
+                /*effective friction - ground multiplier is
+                   usually 1. last factor was 1 when I looked*/
+                /*effective friction - ground multiplier is
+                   usually 1. last factor was 1 when I looked*/
+                ft_GetGroundFrictionMultiplier(fp) * pAttr->gr_friction *
+                    p_ftCommonData->x200);
+
+            // set knockback velocity to ground_kb_vel * surfaceTangent
+            p_kb_vel->x = pNormal->y * fp->xF0_ground_kb_vel;
+            p_kb_vel->y = -pNormal->x * fp->xF0_ground_kb_vel;
+        }
+    }
+    // Now handle the attacker's shield knockback in a similar way
+    Vec3* pAtkShieldKB = &fp->x98_atk_shield_kb;
+    if ((atkShieldKB_X = pAtkShieldKB->x) != 0 || pAtkShieldKB->y != 0) {
+        if (fp->ground_or_air == GA_Air) {
+            float kb_x = pAtkShieldKB->x;
+            float kb_y = pAtkShieldKB->y;
+            float atkShieldKBAngle = atan2f(kb_y, kb_x);
+
+#ifdef MSL_CORE_HOSTED
+            // GALE01 0x8006BAA8 uses the same fused squared length.
+            if (msl_gekko_sqrtf(__fmadds(kb_x, kb_x, kb_y * kb_y)) <
+                p_ftCommonData->x3E8_shieldKnockbackFrameDecay)
+#else
+            if (sqrtf(kb_x * kb_x + kb_y * kb_y) <
+                p_ftCommonData->x3E8_shieldKnockbackFrameDecay)
+#endif
+            {
+                /// @bug IN THE MELEE CODE THAT CAUSES THE INVISIBLE
+                /// CEILING GLITCH The next line should be 'pAtkShieldKB->y
+                /// = 0', but instead it is:
+                pAtkShieldKB->x = p_kb_vel->y = 0;
+            } else {
+                // again, the better implementation would be:
+                // *pAtkShieldKB *= (atkShieldKB_len -
+                // p_stc_ftcommon->x3e8_shield_kb_frameDecay)/atkShieldKB_len
+                // float atkShieldKBAngle = atan2_80022C30(pAtkShieldKB->y,
+                // pAtkShieldKB->x);
+#ifdef MSL_CORE_HOSTED
+                // Original DOL 0x8006BB34/0x8006BB50, same fused owner as
+                // ordinary knockback decay above.
+                pAtkShieldKB->x = msl_dolphin_fnmsubs(
+                    p_ftCommonData->x3E8_shieldKnockbackFrameDecay,
+                    cosf(atkShieldKBAngle), pAtkShieldKB->x);
+                pAtkShieldKB->y = msl_dolphin_fnmsubs(
+                    p_ftCommonData->x3E8_shieldKnockbackFrameDecay,
+                    sinf(atkShieldKBAngle), pAtkShieldKB->y);
+#else
+                pAtkShieldKB->x -=
+                    p_ftCommonData->x3E8_shieldKnockbackFrameDecay *
+                    cosf(atkShieldKBAngle);
+                pAtkShieldKB->y -=
+                    p_ftCommonData->x3E8_shieldKnockbackFrameDecay *
+                    sinf(atkShieldKBAngle);
+#endif
+            }
+            fp->xF4_ground_attacker_shield_kb_vel = 0;
+        } else {
+            Vec3* pNormal =
+                &fp->coll_data.floor
+                     .normal; // ground_normal offset inside fp is 0x844,
+                              // surface normal points out of the surface.
+            struct ftCo_DatAttrs* pAttr;
+
+            if (fp->xF4_ground_attacker_shield_kb_vel == 0) {
+                fp->xF4_ground_attacker_shield_kb_vel = atkShieldKB_X;
+            }
+
+            pAttr = &fp->co_attrs;
+
+            ftCommon_8007CE4C(
+                fp,
+                /* effectiveFriction - the last constant variable differs
+                   from the one for the knockback friction above*/
+                ft_GetGroundFrictionMultiplier(fp) * pAttr->gr_friction *
+                    p_ftCommonData->x3EC_shieldGroundFrictionMultiplier);
+
+            /* effectiveFriction - the last constant variable differs from
+             * the one for the knockback friction above*/
+            pAtkShieldKB->x =
+                pNormal->y * fp->xF4_ground_attacker_shield_kb_vel;
+            pAtkShieldKB->y =
+                -pNormal->x * fp->xF4_ground_attacker_shield_kb_vel;
+        }
+    }
+
+}
+
+static inline void msl_integrate_actor(Fighter* fp)
+{
+    Vec3* p_kb_vel = &fp->x8c_kb_vel;
+    Vec3* pAtkShieldKB = &fp->x98_atk_shield_kb;
+    Vec3 selfVel;
+#if defined(__AVX512F__)
+    if (!fp->dmg.x1948 && !(fp->x2222_b6 && !fp->x2222_b7)) {
+        __m512 a = _mm512_loadu_ps(fp->msl_motion);
+        __m512 b = _mm512_loadu_ps(fp->msl_motion + 4);
+        // Lanes 0-3 hold position and ground speed. Lanes 4-7 hold
+        // velocity and ground acceleration. Lanes 8-11 hold animation
+        // velocity and the second ground acceleration.
+        // Before integration the nudge is (dx, +0, dz), the last two
+        // impulses are (kb.x, kb.y, +0) and shield.xyz, in that order.
+        __m512 plus = _mm512_maskz_permutexvar_ps(
+            0xf5,
+            _mm512_setr_epi32(12, 0, 13, 0, 8, 9, 10, 11, 0, 0, 0, 0, 0, 0, 0,
+                              0),
+            a);
+        __m512 x = _mm512_mask_add_ps(a, 0xf7, a, plus);
+        __m512 vel = _mm512_shuffle_f32x4(x, x, 0x55);
+        x = _mm512_mask_add_ps(x, 0x0f, x, vel);
+        __m512 kb = _mm512_maskz_permutexvar_ps(
+            3,
+            _mm512_setr_epi32(14, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+            a);
+        x = _mm512_mask_add_ps(x, 7, x, kb);
+        __m512 shield =
+            _mm512_permutexvar_ps(_mm512_setr_epi32(13, 14, 15, 0, 0, 0, 0, 0,
+                                                    0, 0, 0, 0, 0, 0, 0, 0),
+                                  b);
+        x = _mm512_mask_add_ps(x, 7, x, shield);
+        _mm512_mask_storeu_ps(fp->msl_motion, 0xfff,
+                              _mm512_maskz_mov_ps(127, x));
+        return;
+    }
+#endif
+    fp->gr_vel += fp->xE4_ground_accel_1 + fp->xE8_ground_accel_2;
+    fp->xE4_ground_accel_1 = fp->xE8_ground_accel_2 = 0;
+
+    // self_vel += anim_vel
+    PSVECAdd(&fp->self_vel, &fp->x74_anim_vel, &fp->self_vel);
+    VEC_CLEAR(fp->x74_anim_vel);
+
+    // copy selfVel into a stack storage variable
+    selfVel = fp->self_vel; ///< @todo these double_lower_32bit variables
+                            ///< are probably integer
+    // counters that get decremented each frame, but I was not able to
+    // trigger the following condition. The double value construction then
+    // is only used as an interpolation tool between selfVel and some
+    // UnkVel2.
+    if (fp->dmg.x1948 != 0) {
+        // The compiler casts an u32 integer 'val' to a double type using
+        // double v = *(double*)&(0x43300000_00000000 | val ^ 0x80000000) -
+        // *(double*)&43300000_80000000 which is all that happens in the
+        // lengthy assembly generated by this
+        float C1 = 1.0f;
+        float C2 = C1 - (float) fp->dmg.x194C / (float) fp->dmg.x1948;
+
+        // GALE01 0x8006BC7C/0x8006BC90 fuse the blend product onto the
+        // xA4 base (fmadds f0, f2, f0, f5) for both lanes.
+        selfVel.x = __fmadds(C2, fp->self_vel.x - fp->xA4_unk_vel.x,
+                             fp->xA4_unk_vel.x);
+        selfVel.y = __fmadds(C2, fp->self_vel.y - fp->xA4_unk_vel.y,
+                             fp->xA4_unk_vel.y);
+
+        fp->dmg.x194C--;
+        if (fp->dmg.x194C == 0) {
+            fp->dmg.x1948 = 0;
+        }
+    }
+
+    // add some horizontal+depth offset to the position? Why is there no
+    // vertical component?
+    fp->cur_pos.x += fp->xF8_playerNudgeVel.x;
+    fp->cur_pos.y += 0;
+    fp->cur_pos.z += fp->xF8_playerNudgeVel.y;
+
+    if (fp->x2222_b6 && !fp->x2222_b7) {
+        s32 bit;
+
+        // fp->xD4_unk_vel += selfVel
+        PSVECAdd(&fp->xD4_unk_vel, &selfVel, &fp->xD4_unk_vel);
+
+        fp->xD4_unk_vel.x += p_kb_vel->x;
+        fp->xD4_unk_vel.y += p_kb_vel->y;
+        fp->xD4_unk_vel.z += 0.0f;
+
+        if (fp->throw_flags_b2) {
+            fp->throw_flags_b2 = 0;
+            bit = 1;
+        } else {
+            bit = 0;
+        }
+
+        /// @todo @c incompatible-pointer-types because bad headers
+        if (bit || ftAnim_80070FD0(fp) || Fighter_AnimFlag(fp, 7)) {
+            // fp->xB0_position += fp->xD4_unk_vel
+            PSVECAdd(&fp->cur_pos, &fp->xD4_unk_vel, &fp->cur_pos);
+            /// @todo We set this velocity to 0 after applying it.
+            ///       Is this SDI or ASDI?
+            VEC_CLEAR(fp->xD4_unk_vel);
+        }
+        // fp->xB0_position += *pAtkShieldKB
+        PSVECAdd(&fp->cur_pos, (Vec3*) pAtkShieldKB, &fp->cur_pos);
+    } else {
+        // fp@r31.position@0xB0.xyz += selfVel + pAtkShieldKB
+        PSVECAdd(&fp->cur_pos, &selfVel, &fp->cur_pos);
+        fp->cur_pos.x += p_kb_vel->x;
+        fp->cur_pos.y += p_kb_vel->y;
+        fp->cur_pos.z += 0;
+
+        PSVECAdd(&fp->cur_pos, (Vec3*) pAtkShieldKB, &fp->cur_pos);
+    }
+}
+
+// Fighter_procUpdate
+static inline void msl_tick_motion(Fighter* fp)
+{
+    Fighter_GObj* gobj = fp->gobj;
     Vec3 windOffset;
 
     if (fp->x221F_b3) {
@@ -2495,10 +2654,6 @@ void Fighter_procUpdate(Fighter_GObj* gobj)
     }
 
     if (!fp->x2219_b5) {
-        Vec3* p_kb_vel;
-        Vec3* pAtkShieldKB;
-        Vec3 selfVel;
-        float kb_vel_x, kb_vel_y, atkShieldKB_X;
 
         if (fp->x2064_ledgeCooldown) {
             fp->x2064_ledgeCooldown -= 1;
@@ -2530,240 +2685,22 @@ void Fighter_procUpdate(Fighter_GObj* gobj)
 #endif
         }
 
-        p_kb_vel = &fp->x8c_kb_vel;
-        if ((kb_vel_x = p_kb_vel->x) != 0 || p_kb_vel->y != 0) {
-            if (fp->ground_or_air == GA_Air) {
-                kb_vel_x = p_kb_vel->x;
-                kb_vel_y = p_kb_vel->y;
+        if (fp->x8c_kb_vel.x != 0 || fp->x8c_kb_vel.y != 0 ||
+            fp->x98_atk_shield_kb.x != 0 || fp->x98_atk_shield_kb.y != 0)
+            msl_tick_impulse(fp);
+        msl_integrate_actor(fp);
 
-                if (fp->x2228_b2) {
-                    p_kb_vel->x =
-                        ftCommon_8007CD6C(p_kb_vel->x, ftCommon_8007CDA4(fp));
-                    ;
-                    p_kb_vel->y =
-                        ftCommon_8007CD6C(p_kb_vel->y, ftCommon_8007CDF8(fp));
-                    ;
-                } else {
-                    float kb_angle = atan2f(kb_vel_y, kb_vel_x);
-
-#ifdef MSL_CORE_HOSTED
-                    // GALE01 0x8006B938 fuses X² into the rounded Y² before
-                    // the Gekko square root and the final zero clamp.
-                    if (msl_gekko_sqrtf(__fmadds(kb_vel_x, kb_vel_x,
-                                                kb_vel_y * kb_vel_y)) <
-                        p_ftCommonData->x204_knockbackFrameDecay)
-#else
-                    if (sqrtf(kb_vel_x * kb_vel_x + kb_vel_y * kb_vel_y) <
-                        p_ftCommonData->x204_knockbackFrameDecay)
-#endif
-                    {
-                        p_kb_vel->x = p_kb_vel->y = 0;
-                    } else {
-#ifdef MSL_CORE_HOSTED
-                        // Original DOL 0x8006B9C8/0x8006B9E4 uses fnmsubs;
-                        // the hosted GCC build otherwise rounds the
-                        // multiply before the subtract.
-                        p_kb_vel->x = msl_dolphin_fnmsubs(
-                            p_ftCommonData->x204_knockbackFrameDecay,
-                            cosf(kb_angle), p_kb_vel->x);
-                        p_kb_vel->y = msl_dolphin_fnmsubs(
-                            p_ftCommonData->x204_knockbackFrameDecay,
-                            sinf(kb_angle), p_kb_vel->y);
-#else
-                        p_kb_vel->x -=
-                            p_ftCommonData->x204_knockbackFrameDecay *
-                            cosf(kb_angle);
-                        p_kb_vel->y -=
-                            p_ftCommonData->x204_knockbackFrameDecay *
-                            sinf(kb_angle);
-#endif
-                    }
-                }
-
-                fp->xF0_ground_kb_vel = 0;
-            } else {
-                Vec3* pNormal = &fp->coll_data.floor.normal;
-                struct ftCo_DatAttrs* pAttr;
-
-                if (fp->xF0_ground_kb_vel == 0) {
-                    fp->xF0_ground_kb_vel = kb_vel_x;
-                }
-
-                pAttr = &fp->co_attrs;
-                ftCommon_8007CCA0(
-                    fp,
-                    /*effective friction - ground multiplier is
-                       usually 1. last factor was 1 when I looked*/
-                    /*effective friction - ground multiplier is
-                       usually 1. last factor was 1 when I looked*/
-                    ft_GetGroundFrictionMultiplier(fp) * pAttr->gr_friction *
-                        p_ftCommonData->x200);
-
-                // set knockback velocity to ground_kb_vel * surfaceTangent
-                p_kb_vel->x = pNormal->y * fp->xF0_ground_kb_vel;
-                p_kb_vel->y = -pNormal->x * fp->xF0_ground_kb_vel;
-            }
-        }
-        // Now handle the attacker's shield knockback in a similar way
-        pAtkShieldKB = &fp->x98_atk_shield_kb;
-        if ((atkShieldKB_X = pAtkShieldKB->x) != 0 || pAtkShieldKB->y != 0) {
-            if (fp->ground_or_air == GA_Air) {
-                float kb_x = pAtkShieldKB->x;
-                float kb_y = pAtkShieldKB->y;
-                float atkShieldKBAngle = atan2f(kb_y, kb_x);
-
-#ifdef MSL_CORE_HOSTED
-                // GALE01 0x8006BAA8 uses the same fused squared length.
-                if (msl_gekko_sqrtf(__fmadds(kb_x, kb_x, kb_y * kb_y)) <
-                    p_ftCommonData->x3E8_shieldKnockbackFrameDecay)
-#else
-                if (sqrtf(kb_x * kb_x + kb_y * kb_y) <
-                    p_ftCommonData->x3E8_shieldKnockbackFrameDecay)
-#endif
-                {
-                    /// @bug IN THE MELEE CODE THAT CAUSES THE INVISIBLE
-                    /// CEILING GLITCH The next line should be 'pAtkShieldKB->y
-                    /// = 0', but instead it is:
-                    pAtkShieldKB->x = p_kb_vel->y = 0;
-                } else {
-                    // again, the better implementation would be:
-                    // *pAtkShieldKB *= (atkShieldKB_len -
-                    // p_stc_ftcommon->x3e8_shield_kb_frameDecay)/atkShieldKB_len
-                    // float atkShieldKBAngle = atan2_80022C30(pAtkShieldKB->y,
-                    // pAtkShieldKB->x);
-#ifdef MSL_CORE_HOSTED
-                    // Original DOL 0x8006BB34/0x8006BB50, same fused owner as
-                    // ordinary knockback decay above.
-                    pAtkShieldKB->x = msl_dolphin_fnmsubs(
-                        p_ftCommonData->x3E8_shieldKnockbackFrameDecay,
-                        cosf(atkShieldKBAngle), pAtkShieldKB->x);
-                    pAtkShieldKB->y = msl_dolphin_fnmsubs(
-                        p_ftCommonData->x3E8_shieldKnockbackFrameDecay,
-                        sinf(atkShieldKBAngle), pAtkShieldKB->y);
-#else
-                    pAtkShieldKB->x -=
-                        p_ftCommonData->x3E8_shieldKnockbackFrameDecay *
-                        cosf(atkShieldKBAngle);
-                    pAtkShieldKB->y -=
-                        p_ftCommonData->x3E8_shieldKnockbackFrameDecay *
-                        sinf(atkShieldKBAngle);
-#endif
-                }
-                fp->xF4_ground_attacker_shield_kb_vel = 0;
-            } else {
-                Vec3* pNormal =
-                    &fp->coll_data.floor
-                         .normal; // ground_normal offset inside fp is 0x844,
-                                  // surface normal points out of the surface.
-                struct ftCo_DatAttrs* pAttr;
-
-                if (fp->xF4_ground_attacker_shield_kb_vel == 0) {
-                    fp->xF4_ground_attacker_shield_kb_vel = atkShieldKB_X;
-                }
-
-                pAttr = &fp->co_attrs;
-
-                ftCommon_8007CE4C(
-                    fp,
-                    /* effectiveFriction - the last constant variable differs
-                       from the one for the knockback friction above*/
-                    ft_GetGroundFrictionMultiplier(fp) * pAttr->gr_friction *
-                        p_ftCommonData->x3EC_shieldGroundFrictionMultiplier);
-
-                /* effectiveFriction - the last constant variable differs from
-                 * the one for the knockback friction above*/
-                pAtkShieldKB->x =
-                    pNormal->y * fp->xF4_ground_attacker_shield_kb_vel;
-                pAtkShieldKB->y =
-                    -pNormal->x * fp->xF4_ground_attacker_shield_kb_vel;
-            }
-        }
-
-        fp->gr_vel += fp->xE4_ground_accel_1 + fp->xE8_ground_accel_2;
-        fp->xE4_ground_accel_1 = fp->xE8_ground_accel_2 = 0;
-
-        // self_vel += anim_vel
-        PSVECAdd(&fp->self_vel, &fp->x74_anim_vel, &fp->self_vel);
-        VEC_CLEAR(fp->x74_anim_vel);
-
-        // copy selfVel into a stack storage variable
-        selfVel = fp->self_vel; ///< @todo these double_lower_32bit variables
-                                ///< are probably integer
-        // counters that get decremented each frame, but I was not able to
-        // trigger the following condition. The double value construction then
-        // is only used as an interpolation tool between selfVel and some
-        // UnkVel2.
-        if (fp->dmg.x1948 != 0) {
-            // The compiler casts an u32 integer 'val' to a double type using
-            // double v = *(double*)&(0x43300000_00000000 | val ^ 0x80000000) -
-            // *(double*)&43300000_80000000 which is all that happens in the
-            // lengthy assembly generated by this
-            float C1 = 1.0f;
-            float C2 = C1 - (float) fp->dmg.x194C / (float) fp->dmg.x1948;
-
-            // GALE01 0x8006BC7C/0x8006BC90 fuse the blend product onto the
-            // xA4 base (fmadds f0, f2, f0, f5) for both lanes.
-            selfVel.x = __fmadds(C2, fp->self_vel.x - fp->xA4_unk_vel.x,
-                                 fp->xA4_unk_vel.x);
-            selfVel.y = __fmadds(C2, fp->self_vel.y - fp->xA4_unk_vel.y,
-                                 fp->xA4_unk_vel.y);
-
-            fp->dmg.x194C--;
-            if (fp->dmg.x194C == 0) {
-                fp->dmg.x1948 = 0;
-            }
-        }
-
-        // add some horizontal+depth offset to the position? Why is there no
-        // vertical component?
-        fp->cur_pos.x += fp->xF8_playerNudgeVel.x;
-        fp->cur_pos.y += 0;
-        fp->cur_pos.z += fp->xF8_playerNudgeVel.y;
-
-        if (fp->x2222_b6 && !fp->x2222_b7) {
-            s32 bit;
-
-            // fp->xD4_unk_vel += selfVel
-            PSVECAdd(&fp->xD4_unk_vel, &selfVel, &fp->xD4_unk_vel);
-
-            fp->xD4_unk_vel.x += p_kb_vel->x;
-            fp->xD4_unk_vel.y += p_kb_vel->y;
-            fp->xD4_unk_vel.z += 0.0f;
-
-            if (fp->throw_flags_b2) {
-                fp->throw_flags_b2 = 0;
-                bit = 1;
-            } else {
-                bit = 0;
-            }
-
-            /// @todo @c incompatible-pointer-types because bad headers
-            if (bit || ftAnim_80070FD0(fp) || Fighter_AnimFlag(fp, 7)) {
-                // fp->xB0_position += fp->xD4_unk_vel
-                PSVECAdd(&fp->cur_pos, &fp->xD4_unk_vel, &fp->cur_pos);
-                /// @todo We set this velocity to 0 after applying it.
-                ///       Is this SDI or ASDI?
-                VEC_CLEAR(fp->xD4_unk_vel);
-            }
-            // fp->xB0_position += *pAtkShieldKB
-            PSVECAdd(&fp->cur_pos, (Vec3*) pAtkShieldKB, &fp->cur_pos);
-        } else {
-            // fp@r31.position@0xB0.xyz += selfVel + pAtkShieldKB
-            PSVECAdd(&fp->cur_pos, &selfVel, &fp->cur_pos);
-            fp->cur_pos.x += p_kb_vel->x;
-            fp->cur_pos.y += p_kb_vel->y;
-            fp->cur_pos.z += 0;
-
-            PSVECAdd(&fp->cur_pos, (Vec3*) pAtkShieldKB, &fp->cur_pos);
-        }
         // accumulate wind hazards into the windOffset vector
-        ftColl_GetWindOffsetVec(gobj,
-                                /*result vec3*/ &windOffset);
+        if (ft_804D6578.x0)
+            ftColl_GetWindOffsetVec(gobj, &windOffset);
+        else
+            VEC_CLEAR(windOffset);
     } else {
         VEC_CLEAR(windOffset);
     }
 
-    ftColl_80076528(gobj);
+    if (fp->x2092)
+        ftColl_80076528(gobj);
 
     if (fp->hitlag_cb) {
         fp->hitlag_cb(gobj);
@@ -2874,29 +2811,57 @@ static inline float Fighter_GetPosY(Fighter* fp)
     return fp->cur_pos.y;
 }
 
-void Fighter_procMap(Fighter_GObj* gobj)
+static inline void msl_map_open(Fighter* fp)
 {
-    Fighter* fp = (Fighter*) HSD_GObjGetUserData(gobj);
-
-    if (!fp->x221F_b3) {
-        if (fp->ecb_lock) {
-            fp->ecb_lock--;
-            if (!fp->ecb_lock) {
-                ftCommon_UnlockECB(fp);
-            }
+    HSD_GObj* gobj = fp->gobj;
+    if (fp->ecb_lock) {
+        fp->ecb_lock--;
+        if (!fp->ecb_lock) {
+            ftCommon_UnlockECB(fp);
         }
+    }
 
-        fp->x2223_b5 = 0;
+    fp->x2223_b5 = 0;
 
 #ifdef MSL_CORE_HOSTED
-        // Slippi Recording/GetLCancelStatus/ResetLCancelStatus.asm hooks this
-        // exact map-pass seam before the collision callback.
-        msl_slippi_lcancel_set(fp, 0);
+    // Slippi Recording/GetLCancelStatus/ResetLCancelStatus.asm hooks this
+    // exact map-pass seam before the collision callback.
+    msl_slippi_lcancel_set(fp, 0);
 #endif
-        // The collision callback reads ECB joint matrices from this pose.
-        // Invalidate them through HSD before the callback can resolve them.
-        HSD_JObjSetTranslate(gobj->hsd_obj, &fp->cur_pos);
+    // The collision callback reads ECB joint matrices from this pose.
+    // Invalidate them through HSD before the callback can resolve them.
+    HSD_JObjSetTranslate(gobj->hsd_obj, &fp->cur_pos);
+}
 
+static inline void msl_map_close(Fighter* fp)
+{
+    HSD_GObj* gobj = fp->gobj;
+    if (fp->ground_or_air == GA_Ground) {
+        pl_80041280(fp->player_id, fp->x221F_b4);
+    }
+
+    if (DbLevel >= 3) {
+        if (fpclassify(fp->cur_pos.x) == FP_NAN ||
+            fpclassify(fp->cur_pos.y) == FP_NAN ||
+            fpclassify(fp->cur_pos.z) == FP_NAN) {
+            float x = Fighter_GetPosX(fp);
+            float y = Fighter_GetPosY(fp);
+            HSD_ASSERTREPORT(2590, 0,
+                             "fighter procMap pos error.\tpos.x=%f\tpos.y=%f\n",
+                             x, y);
+        }
+    }
+
+    Fighter_SetRootPosition(gobj->hsd_obj, &fp->cur_pos);
+}
+
+// Fighter_procMap
+static inline void msl_tick_map(Fighter* fp)
+{
+    Fighter_GObj* gobj = fp->gobj;
+
+    if (!fp->x221F_b3) {
+        msl_map_open(fp);
         if (fp->coll_cb
 #ifdef MSL_CORE_HOSTED
             || fp->msl_action->msl_contact
@@ -2918,38 +2883,23 @@ void Fighter_procMap(Fighter_GObj* gobj)
             ftKb_SpecialN_800F1D24(gobj);
         }
 
-        if (fp->ground_or_air == GA_Ground) {
-            pl_80041280(fp->player_id, fp->x221F_b4);
-        }
-
-        if (DbLevel >= 3) {
-            if (fpclassify(fp->cur_pos.x) == FP_NAN ||
-                fpclassify(fp->cur_pos.y) == FP_NAN ||
-                fpclassify(fp->cur_pos.z) == FP_NAN)
-            {
-                float x = Fighter_GetPosX(fp);
-                float y = Fighter_GetPosY(fp);
-                HSD_ASSERTREPORT(
-                    2590, 0,
-                    "fighter procMap pos error.\tpos.x=%f\tpos.y=%f\n", x, y);
-            }
-        }
-
-        Fighter_SetRootPosition(gobj->hsd_obj, &fp->cur_pos);
+        msl_map_close(fp);
     }
 }
 
-void Fighter_8006C5F4(Fighter_GObj* gobj)
+// Fighter_8006C5F4
+static inline void msl_tick_foot(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
     if (!fp->x221F_b3) {
-        ft_80089B08(gobj);
+        if (fp->ground_or_air == GA_Ground && !fp->x2219_b5) ft_80089B08(gobj);
     }
 }
 
-void Fighter_CallAcessoryCallbacks_8006C624(Fighter_GObj* gobj)
+// Fighter_CallAcessoryCallbacks_8006C624
+static inline void msl_tick_attachment(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
 
     u8 _[4];
 
@@ -2976,9 +2926,10 @@ void Fighter_CallAcessoryCallbacks_8006C624(Fighter_GObj* gobj)
     }
 }
 
-void Fighter_8006C80C(Fighter_GObj* gobj)
+// Fighter_8006C80C
+static inline void msl_tick_contact(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
 
     if (!fp->x221F_b3) {
         efAsync_QueueFlush(gobj, &fp->x60C);
@@ -3022,12 +2973,13 @@ void Fighter_8006C80C(Fighter_GObj* gobj)
     }
 }
 
-void Fighter_UnkProcessGrab_8006CA5C(Fighter_GObj* gobj)
+// Fighter_UnkProcessGrab_8006CA5C
+static inline void msl_tick_grab(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
 
     if (!fp->x221F_b3 && !gm_8016B1C4()) {
-        ftColl_8007BA0C(gobj);
+        if (ftDevice_BuryThingCount) ftColl_8007BA0C(gobj);
         if (fp->x221E_b6) {
             ftColl_80078A2C(gobj);
             if (fp->victim_gobj) {
@@ -3054,9 +3006,10 @@ void Fighter_UnkProcessGrab_8006CA5C(Fighter_GObj* gobj)
     }
 }
 
-void Fighter_8006CB94(Fighter_GObj* gobj)
+// Fighter_8006CB94
+static inline void msl_tick_interact(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
     float func_8007BBCC_float_output;
 
     if (!fp->x221F_b3 && !fp->x2219_b1) {
@@ -3064,10 +3017,15 @@ void Fighter_8006CB94(Fighter_GObj* gobj)
         ftColl_80078C70(gobj);
         ft_8007C77C(gobj);
         ftColl_8007925C(gobj);
-        ftColl_8007BAC0(gobj);
+        if (ft_804D6570 || stage_info.x178) ftColl_8007BAC0(gobj);
         ft_8007C4BC(gobj);
-        ftColl_8007AB48(gobj);
-        ftColl_8007AB80(gobj);
+        MslFtCollState* events = msl_core_ft_coll_state();
+        if (events->damage_log0_count) ftColl_8007AB48(gobj);
+        if (events->damage_log1_count)
+            ftColl_8007AB80(gobj);
+        else
+            fp->dmg.x187c = fp->dmg.x18a0 = 0;
+        if (!events->damage_log0_count) return;
         func_8007BBCC_float_output = ftColl_8007BBCC(gobj);
         if (func_8007BBCC_float_output > 0.0f) {
             ftCommon_8007FC7C(gobj, func_8007BBCC_float_output);
@@ -3239,9 +3197,10 @@ void Fighter_8006D10C(Fighter_GObj* gobj)
     }
 }
 
-void Fighter_ProcessHit_8006D1EC(Fighter_GObj* gobj)
+// Fighter_ProcessHit_8006D1EC
+static inline void msl_tick_resolve(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
     bool bool1 = 0;
     s32 motion_state_index = fp->motion_id;
     bool bool2 = 0;
@@ -3461,20 +3420,10 @@ void Fighter_ProcessHit_8006D1EC(Fighter_GObj* gobj)
             ftCommon_8007E2A4(gobj);
         }
 
-        fp->dmg.x1838_percentTemp = 0.0f;
-        fp->dmg.x183C_applied = 0;
+        memset(fp->dmg.msl_damage, 0, sizeof(fp->dmg.msl_damage));
         fp->x1828 = 0;
-        fp->dmg.kb_applied = 0.0f;
-        fp->dmg.x18a0 = 0.0f;
-        fp->dmg.x1840 = 0;
-        fp->dmg.x1914 = 0;
-        fp->dmg.int_value = 0;
-        fp->dmg.x191C = 0.0f;
         fp->unk_gobj = NULL;
         fp->x221C_b5 = 0;
-
-        fp->dmg.x1924 = 0;
-        fp->dmg.x1928 = 0.0f;
         fp->x19A0_shieldDamageTaken = 0;
         fp->x19A4 = 0;
         fp->x19A8 = 0;
@@ -3485,9 +3434,8 @@ void Fighter_ProcessHit_8006D1EC(Fighter_GObj* gobj)
         fp->AbsorbAttr.x1A48_hitsTaken = 0;
         fp->x1960_vibrateMult = 1.0f;
         fp->x1964 = 0.0f;
-        fp->dmg.x1950 = 0;
 
-        if (!fp->x2219_b6 || fp->dmg.x18F4) {
+        if (fp->x2100 != -1 && (!fp->x2219_b6 || fp->dmg.x18F4)) {
             ftCo_800C2FD8(gobj);
         }
 #ifndef MSL_CORE_HOSTED
@@ -3519,9 +3467,10 @@ void Fighter_8006D9AC(Fighter_GObj* gobj)
     ftCo_8009E0A8(gobj);
 }
 
-void Fighter_UnkCallCameraCallback_8006D9EC(Fighter_GObj* gobj)
+// Fighter_UnkCallCameraCallback_8006D9EC
+static inline void msl_tick_camera(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
 
     if (!fp->x221F_b3) {
 #ifndef MSL_CORE_HOSTED
@@ -3539,9 +3488,10 @@ void Fighter_UnkCallCameraCallback_8006D9EC(Fighter_GObj* gobj)
     }
 }
 
-void Fighter_8006DA4C(Fighter_GObj* gobj)
+// Fighter_8006DA4C
+static inline void msl_tick_finish(Fighter* fp)
 {
-    Fighter* fp = GET_FIGHTER(gobj);
+    Fighter_GObj* gobj = fp->gobj;
 
     if (!fp->x221F_b3) {
         Player_80032828(fp->player_id, fp->x221F_b4, &fp->cur_pos);
@@ -3554,6 +3504,124 @@ void Fighter_8006DA4C(Fighter_GObj* gobj)
         // refs/melee/src/melee/pl/plbonuslib.c::pl_8003FAA8
         pl_8003FAA8(fp->player_id, fp->x221F_b4, &fp->cur_pos, &fp->prev_pos);
 #endif
+    }
+}
+
+// The source Fighter_Create installs fifteen phases on link 8 and
+// Item_8026862C installs ten on link 9. Both use entity order. Read
+// the item head after the fighters, since fighters can create and
+// destroy items at the current priority.
+static inline __attribute__((always_inline)) void
+msl_item_phase(HSD_GObjContext* context, u64 mask, int priority)
+{
+    if ((unsigned)priority <= 16 && ((1u << priority) & MSL_ITEM_PHASES) &&
+        context->init_data.p_link_max >= MSL_ITEM_LINK &&
+        !(mask & (1u << MSL_ITEM_LINK)) && context->entities->items)
+        msl_items(context, context->entities->items, priority);
+}
+
+static inline __attribute__((always_inline)) void
+msl_run_priority(HSD_GObjContext* context, u64 mask, int priority,
+                 void (*phase)(Fighter*))
+{
+    context->current_proc_priority = priority;
+    HSD_GObjProc** heads = &context->proc_heads[2 * priority];
+    if (heads[0])
+        msl_run_events(context, mask, heads[0]);
+    if (phase && !(mask & (UINT64_C(1) << MSL_FIGHTER_LINK)) &&
+        context->init_data.p_link_max >= MSL_FIGHTER_LINK)
+    {
+        HSD_GObj* member = context->entities->fighters;
+        // The action, item and effect interpreters observe the current
+        // s_link. No process record is stored in the match for a fighter.
+        HSD_GObjProc active;
+        active.s_link = priority;
+        context->current_proc = &active;
+        while (member) {
+            if (member->classifier == HSD_GOBJ_CLASS_FIGHTER) {
+                context->current_proc_gobj = member;
+#ifdef MSL_SUBSYSTEM_PROFILE
+                uint64_t started = msl_profile_cycles();
+#endif
+                phase(GET_FIGHTER(member));
+#ifdef MSL_SUBSYSTEM_PROFILE
+                msl_profile_add_owner((uintptr_t) phase,
+                                      msl_profile_cycles() - started);
+#endif
+                if (__builtin_expect(context->pending.b1, 0)) {
+                    HSD_GObj* next = member->next;
+                    context->pending.b0 = 1;
+                    HSD_GObjPLink_80390228(member);
+                    context->pending.flags = 0;
+                    member = next;
+                    continue;
+                }
+            }
+            member = member->next;
+        }
+        context->current_proc_gobj = NULL;
+        context->current_proc = NULL;
+    }
+    msl_item_phase(context, mask, priority);
+    if (priority == 15 && context->init_data.p_link_max >= MSL_EFFECT_LINK &&
+        !(mask & (1u << MSL_EFFECT_LINK)) && context->entities->x2C)
+        msl_age_effects(context->entities->x2C);
+    if (heads[1])
+        msl_run_events(context, mask, heads[1]);
+}
+
+__attribute__((hot, optimize("O3"))) void
+msl_run_gameplay(HSD_GObjContext* context, u64 proc_link_mask)
+{
+    context->proc_epoch += 1;
+    if (context->proc_epoch > 2) {
+        context->proc_epoch = 0;
+    }
+#define MSL_PRIORITY(n, fn)                                                    \
+    do {                                                                       \
+        if ((n) > context->init_data.gproc_pri_max)                            \
+            return;                                                            \
+        msl_run_priority(context, proc_link_mask, (n), (fn));                  \
+    } while (0)
+    MSL_PRIORITY(0, msl_tick_hitlag);
+    MSL_PRIORITY(1, msl_tick_time);
+    MSL_PRIORITY(2, msl_tick_cpu);
+    MSL_PRIORITY(3, msl_tick_control);
+    MSL_PRIORITY(4, msl_tick_motion);
+    MSL_PRIORITY(5, NULL);
+    MSL_PRIORITY(6, msl_tick_map);
+    MSL_PRIORITY(7, msl_tick_foot);
+    MSL_PRIORITY(8, msl_tick_attachment);
+    MSL_PRIORITY(9, msl_tick_contact);
+    MSL_PRIORITY(10, NULL);
+    MSL_PRIORITY(11, NULL);
+    MSL_PRIORITY(12, msl_tick_grab);
+    MSL_PRIORITY(13, msl_tick_interact);
+    MSL_PRIORITY(14, msl_tick_resolve);
+    MSL_PRIORITY(15, NULL);
+}
+
+__attribute__((hot, optimize("O3"))) void
+msl_run_secondary(HSD_GObjContext* context, u64 proc_link_mask)
+{
+    int priority;
+    // The fighter half of phase 16 is complete.
+    if (context->init_data.gproc_pri_max < 16)
+        return;
+    context->current_proc_priority = 16;
+    msl_item_phase(context, proc_link_mask, 16);
+    if (context->proc_heads[33])
+        msl_run_events(context, proc_link_mask, context->proc_heads[33]);
+    MSL_PRIORITY(17, NULL);
+    MSL_PRIORITY(18, msl_tick_camera);
+    MSL_PRIORITY(19, NULL);
+    MSL_PRIORITY(20, NULL);
+    MSL_PRIORITY(21, NULL);
+    MSL_PRIORITY(22, msl_tick_finish);
+#undef MSL_PRIORITY
+    for (priority = 23; priority <= context->init_data.gproc_pri_max;
+         ++priority) {
+        msl_run_priority(context, proc_link_mask, priority, NULL);
     }
 }
 

@@ -107,19 +107,8 @@ struct plAllocInfo;
                                             f32 anim_start, f32 anim_speed,
                                             f32 anim_blend,
                                             Fighter_GObj* arg3);
-/* 06A1BC */ void Fighter_8006A1BC(Fighter_GObj* gobj);
-/* 06A360 */ void Fighter_8006A360(Fighter_GObj* gobj);
-/* 06ABA0 */ void Fighter_8006ABA0(Fighter_GObj* gobj);
 /* 06ABEC */ void Fighter_UnkIncrementCounters_8006ABEC(Fighter_GObj* gobj);
-/* 06AD10 */ void Fighter_Spaghetti_8006AD10(Fighter_GObj* gobj);
-/* 06B82C */ void Fighter_procUpdate(Fighter_GObj* gobj);
 /* 06C0F0 */ void Fighter_UnkApplyTransformation_8006C0F0(Fighter_GObj* gobj);
-/* 06C27C */ void Fighter_procMap(Fighter_GObj* gobj);
-/* 06C5F4 */ void Fighter_8006C5F4(Fighter_GObj* gobj);
-/* 06C624 */ void Fighter_CallAcessoryCallbacks_8006C624(Fighter_GObj* gobj);
-/* 06C80C */ void Fighter_8006C80C(Fighter_GObj* gobj);
-/* 06CA5C */ void Fighter_UnkProcessGrab_8006CA5C(Fighter_GObj* gobj);
-/* 06CB94 */ void Fighter_8006CB94(Fighter_GObj* gobj);
 /* 06CC30 */ void Fighter_UnkTakeDamage_8006CC30(Fighter* fp,
                                                  float damage_amount);
 /* 06CC7C */ void Fighter_TakeDamage_8006CC7C(Fighter*, float);
@@ -129,10 +118,7 @@ struct plAllocInfo;
 /* 06CFE0 */ void Fighter_8006CFE0(Fighter_GObj* gobj);
 /* 06D044 */ void Fighter_UnkRecursiveFunc_8006D044(Fighter_GObj* gobj);
 /* 06D10C */ void Fighter_8006D10C(Fighter_GObj* gobj);
-/* 06D1EC */ void Fighter_ProcessHit_8006D1EC(Fighter_GObj* gobj);
 /* 06D9AC */ void Fighter_8006D9AC(Fighter_GObj* gobj);
-/* 06D9EC */ void Fighter_UnkCallCameraCallback_8006D9EC(Fighter_GObj* gobj);
-/* 06DA4C */ void Fighter_8006DA4C(Fighter_GObj* gobj);
 /* 06DABC */ void Fighter_Unload_8006DABC(void* user_data);
 /* 458FD0 */ extern HSD_ObjAllocData fighter_alloc_data;
 /* 458FFC */ extern HSD_ObjAllocData fighter_dat_attrs_alloc_data;

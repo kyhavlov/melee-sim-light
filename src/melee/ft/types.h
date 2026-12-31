@@ -1199,6 +1199,8 @@ struct ft_800898B4_t {
 };
 
 struct Fighter {
+    // Group the state used every tick before the larger animation, combat
+    // and character records. Offset labels identify the retail fields.
     /*    fp+0 */ HSD_GObj* gobj;
     /*    fp+4 */ FighterKind kind;
     /*    fp+8 */ s32 x8_spawnNum;
@@ -1210,470 +1212,25 @@ struct Fighter {
     // can leave the active program distinct from the current motion_id.
     const MotionState* msl_action;
 #endif
-    /*   fp+18 */ s32 x18;
-    /*   fp+1C */ MotionState* x1C_actionStateList;
-    /*   fp+20 */ MotionState* x20_actionStateList;
-    /*   fp+24 */ struct Fighter_WaitAnimData* x24;
-    /*   fp+28 */ u8 (*x28)[2];
     /*   fp+2C */ float facing_dir;
     /*   fp+30 */ float facing_dir1;
-    /*   fp+34 */ Vec3 x34_scale;
-    /*   fp+40 */ float x40;
-    /*   fp+44 */ Mtx x44_mtx;
-    /*   fp+74 */ Vec3 x74_anim_vel;
-    /*   fp+80 */ Vec3 self_vel;
-    /*   fp+8C */ Vec3 x8c_kb_vel;
-    /*   fp+98 */ Vec3 x98_atk_shield_kb;
-    /*   fp+A4 */ Vec3 xA4_unk_vel;
-    /*   fp+B0 */ Vec3 cur_pos;
+    /*   fp+E0 */ GroundOrAir ground_or_air;
+    union {
+        float msl_motion[20];
+        struct {
+            /*   fp+B0 */ Vec3 cur_pos;
+            /*   fp+EC */ float gr_vel;
+            /*   fp+80 */ Vec3 self_vel;
+            /*   fp+E4 */ float xE4_ground_accel_1;
+            /*   fp+74 */ Vec3 x74_anim_vel;
+            /*   fp+E8 */ float xE8_ground_accel_2;
+            /*   fp+F8 */ Vec2 xF8_playerNudgeVel;
+            /*   fp+8C */ Vec3 x8c_kb_vel;
+            /*   fp+98 */ Vec3 x98_atk_shield_kb;
+        };
+    };
     /*   fp+BC */ Vec3 prev_pos;
     /*   fp+C8 */ Vec3 pos_delta;
-    /*   fp+D4 */ Vec3 xD4_unk_vel;
-    /*   fp+E0 */ GroundOrAir ground_or_air;
-    /*   fp+E4 */ float xE4_ground_accel_1;
-    /*   fp+E8 */ float xE8_ground_accel_2;
-    /*   fp+EC */ float gr_vel;
-    /*   fp+F0 */ float xF0_ground_kb_vel;
-    /*   fp+F4 */ float xF4_ground_attacker_shield_kb_vel;
-    /*   fp+F8 */ Vec2 xF8_playerNudgeVel;
-    /*  fp+100 */ float x100;
-    /*  fp+104 */ u8 x104;
-    /*  fp+105 */ s8 x105;
-    /*  fp+106 */ s8 x106;
-    /*  fp+107 */ s8 x107;
-    /*  fp+108 */ HSD_Joint* x108_costume_joint;
-    /*  fp+10C */ ftData* ft_data;
-    /*  fp+110 */ ftCo_DatAttrs co_attrs;
-    /*  fp+294 */ itPickup x294_itPickup;
-    /*  fp+2C4 */ Vec2 x2C4;
-    /*  fp+2CC */ ftDonkeyAttributes* x2CC;
-    /*  fp+2D0 */ struct Fighter_x2D0_t {
-        /// @warning i didnt confirm these comments, they come from altimors
-        /// ghidra db
-        int x0;       ///< turn frames
-        float x4;     ///< turn threshold
-        float x8;     ///< x impulse
-        float xC;     ///< accel mult
-        float x10;    ///< speed mult
-        float x14[5]; ///< y impulse
-        int x28;      ///< state count
-        enum_t x2C;   ///< start state
-        enum_t x30;   ///< start state helmet
-    }* x2D0;          ///< multi jump stats
-    /*  fp+2D4 */ void* dat_attrs;
-    /*  fp+2D8 */ void* dat_attrs_backup;
-    /*  fp+2DC */ float x2DC;
-    /*  fp+2E0 */ float x2E0;
-    /*  fp+2E4 */ float x2E4;
-    /*  fp+2E8 */ float x2E8;
-    /*  fp+2EC */ float x2EC;
-    /*  fp+2F0 */ BoneDynamicsDesc dynamic_bone_sets[Ft_Dynamics_NumMax];
-    /*  fp+3E0 */ int dynamics_num;
-    /*  fp+3E4 */ CommandInfo x3E4_fighterCmdScript;
-    /*  fp+408 */ ColorOverlay x408;
-    /*  fp+488 */ ColorOverlay x488;
-    /*  fp+508 */ ColorOverlay x508;
-    /*  fp+588 */ HSD_LObj* x588;
-    /*  fp+58C */ u32 x58C;
-    /*  fp+590 */ FigaTree* x590;
-    /*  fp+594 */ union {
-        struct {
-            /* fp+594:0 */ u8 x594_b0 : 1;
-            /* fp+594:1 */ u8 x594_b1_loop : 1;
-            /* fp+594:2 */ u8 x594_b2 : 1;
-            /* fp+594:3 */ u8 x594_b3 : 1;
-            /* fp+594:4 */ u8 x594_b4 : 1;
-            /* fp+594:5 */ u8 x594_b5 : 1;
-            /* fp+594:6 */ u8 x594_b6 : 1;
-            /* fp+594:7 */ u8 x594_b7 : 1;
-            /* fp+596 */ struct {
-                /* fp+596:0 */ u8 x0 : 7;
-                /* fp+596:7 */ u16 x7 : 3;
-            } x596_bits;
-        };
-        struct {
-            u32 x594_pad : 10;
-            u32 x594_bits : 13;
-            u32 x594_pad2 : 3;
-            u32 x597_bits : 6; // FighterKind of this fighter's x590 FigaTree
-        };
-        /* fp+594 */ s32 x594_s32;
-    };
-    /*  fp+598 */ FigaTree* x598;
-    /*  fp+59C */ struct Fighter_x59C_t* x59C;
-    /*  fp+5A0 */ struct Fighter_x59C_t* x5A0;
-    /*  fp+5A4 */ UNK_T x5A4;
-    /*  fp+5A8 */ UNK_T x5A8;
-    /*  fp+5AC */ FtPartsVis x5AC;
-    /*  fp+5CC */ CostumeTObjList tobj_list;
-    /*  fp+5E8 */ FighterBone* parts;
-    /*  fp+5EC */ DObjList dobj_list;
-    /*  fp+5F4 */ struct {
-        /*  fp+5F4 */ s8 prev, idx;
-    } x5F4_arr[12];
-    /*  fp+60C */ void* x60C;
-    /*  fp+610 */ GXColor x610_color_rgba[2];
-    /*  fp+618 */ u8 x618_player_id;
-    /*  fp+619 */ u8 x619_costume_id;
-    /*  fp+61A */ u8 x61A_controller_index;
-    /*  fp+61B */ u8 team;
-    /*  fp+61C */ s8 x61C;
-    /*  fp+61D */ u8 x61D;
-    /*  fp+61E */ u8 filler_x61E[0x620 - 0x61E];
-    /*  fp+620 */ struct {
-        /*  fp+620 */ Vec2 lstick;
-        /*  fp+628 */ Vec2 lstick1;
-        /*  fp+630 */ float x630;
-        /*  fp+634 */ float x634;
-        /*  fp+638 */ Vec2 cstick;
-        /*  fp+640 */ Vec2 cstick1;
-        /*  fp+648 */ float x648;
-        /*  fp+64C */ float x64C;
-        /*  fp+650 */ float x650;
-        /*  fp+654 */ float x654;
-        /*  fp+658 */ float x658;
-        /*  fp+65C */ HSD_Pad held_inputs;
-        /*  fp+660 */ HSD_Pad x660; ///< previous held inputs
-        /*  fp+664 */ HSD_Pad x664;
-        /*  fp+668 */ HSD_Pad x668; ///< pressed inputs
-        /*  fp+66C */ HSD_Pad x66C; ///< released inputs
-    } input;
-    /*  fp+670 */ u8 x670_timer_lstick_tilt_x;
-    /*  fp+671 */ u8 x671_timer_lstick_tilt_y;
-    /*  fp+672 */ u8 x672_input_timer_counter;
-    /*  fp+673 */ u8 x673;
-    /*  fp+674 */ u8 x674;
-    /*  fp+674 */ u8 x675;
-    /*  fp+676 */ u8 x676_x;
-    /*  fp+677 */ u8 x677_y;
-    /*  fp+678 */ u8 x678;
-    /*  fp+679 */ u8 x679_x;
-    /*  fp+67A */ u8 x67A_y;
-    /*  fp+67B */ u8 x67B;
-    /*  fp+67C */ u8 x67C;
-    /*  fp+67D */ u8 x67D;
-    /*  fp+67E */ u8 x67E;
-    /*  fp+67F */ u8 x67F;
-    /*  fp+680 */ u8 x680;
-    /*  fp+681 */ u8 x681;
-    /*  fp+682 */ u8 x682;
-    /*  fp+683 */ u8 x683;
-    /*  fp+684 */ u8 x684;
-    /*  fp+685 */ u8 x685;
-    /*  fp+686 */ u8 x686;
-    /*  fp+687 */ u8 x687;
-    /*  fp+688 */ u8 x688;
-    /*  fp+689 */ u8 x689;
-    /*  fp+68A */ u8 x68A;
-    /*  fp+68B */ u8 x68B;
-    /*  fp+68C */ Vec3 x68C_transNPos;
-    /*  fp+698 */ Vec3 x698;
-    /*  fp+6A4 */ Vec3 x6A4_transNOffset;
-    /*  fp+6B0 */ Vec3 x6B0;
-    /*  fp+6BC */ float lstick_angle;
-    /*  fp+6C0 */ Vec3 x6C0;
-    /*  fp+6CC */ Vec3 x6CC;
-    /*  fp+6D8 */ Vec3 x6D8;
-    /*  fp+6E4 */ Vec3 x6E4;
-    /*  fp+6F0 */ CollData coll_data;
-    /*  fp+88C */ s32 ecb_lock;
-    /*  fp+890 */ CmSubject* x890_cameraBox;
-    /*  fp+894 */ float cur_anim_frame;
-    /*  fp+898 */ float x898_unk;
-    /*  fp+89C */ float frame_speed_mul;
-    /*  fp+8A0 */ float x8A0_unk;
-    /*  fp+8A4 */ float x8A4_animBlendFrames;
-    /*  fp+8A8 */ float x8A8_anim_frame;
-    /*  fp+8AC */ HSD_JObj* x8AC_animSkeleton;
-    /*  fp+8B0 */ struct Fighter_x8B0_t {
-        int x0;
-        float x4;
-        float x8;
-        float xC;
-        s8 x10;
-        s8 x11;
-    } x8B0[5];
-    /*  fp+914 */ HitCapsule x914[4];
-    /*  fp+DF4 */ HitCapsule xDF4[2];
-    /* fp+1064 */ HitCapsule x1064_thrownHitbox;
-    /* fp+119C */ u8 x119C_teamUnk;
-    /* fp+119D */ u8 grabber_unk1;
-    /* fp+119E */ u8 hurt_capsules_len;
-    /* fp+119F */ u8 x119F;
-    /* fp+11A0 */ FighterHurtCapsule hurt_capsules[15];
-    /* fp+1614 */ struct Fighter_x1614_t {
-        f32 x0;
-        HSD_JObj* x4;
-        Vec3 x8;
-        Vec3 x14;
-        Vec3 x20;
-    } x1614[2];
-    /* fp+166C */ u8 x166C; ///< number of valid entries in x1670 array
-    /* fp+1670 */ struct Fighter_x1670_t {
-        /* +00 */ Vec3 v1;
-        /* +0C */ float v2;
-        /* +10 */ HSD_JObj* jobj;
-        /* +14 */ float x14;
-        /* +18 */ Vec3 x18;
-        /* +24 */ int x24;
-    } x1670[1]; ///< @todo figure out proper size
-    /* fp+1674 */ u8 filler_x1674[0x1828 - 0x1670 - 0x28];
-    /* fp+1828 */ enum_t x1828;
-    /* fp+182C */ struct dmg {
-        /* fp+182C */ float x182c_behavior;
-        /* fp+1830 */ float x1830_percent;
-        /* fp+1834 */ float x1834;
-        /* fp+1838 */ float x1838_percentTemp;
-        /* fp+183C */ int x183C_applied;
-        /* fp+1840 */ int x1840;
-        /* fp+1844 */ float facing_dir_1;
-        /* fp+1848 */ int x1848_kb_angle;
-        /* fp+184C */ int x184c_damaged_hurtbox;
-        /* fp+1850 */ float kb_applied;
-        /* fp+1854 */ Vec3 x1854_collpos;
-        /* fp+1860 */ u32 x1860_element;
-        /* fp+1864 */ int x1864;
-        /* fp+1868 */ HSD_GObj* x1868_source;
-        /* fp+186C */ int x186c;
-        // Second DmgResult overlay written by ftColl_8007A06C.  Its first
-        // word is direction, not a pointer.
-        // refs/melee/src/melee/ft/ftcoll.c::ftColl_8007A06C
-        /* fp+1870 */ float x1870;
-        /* fp+1874 */ int x1874;
-        /* fp+1878 */ int x1878;
-        /* fp+187C */ float x187c;
-        /* fp+1880 */ Vec3 x1880;
-        /* fp+188C */ int x188c;
-        /* fp+1890 */ int x1890;
-        /* fp+1894 */ HSD_GObj* x1894;
-        /* fp+1898 */ float x1898;
-        /* fp+189C */ float x189C_unk_num_frames;
-        /* fp+18A0 */ float x18a0;
-        /// kb magnitude
-        /* fp+18A4 */ float x18A4_knockbackMagnitude;
-        /* fp+18A8 */ float x18A8;
-        /// in frames
-        /* fp+18AC */ int x18ac_time_since_hit;
-        /* fp+18B0 */ float armor0;
-        /* fp+18B4 */ float armor1;
-        /* fp+18B8 */ float x18B8;
-        /* fp+18BC */ float x18BC;
-        /* fp+18C0 */ int x18C0;
-        /// damage source ply number
-        /* fp+18C4 */ int x18c4_source_ply;
-        /* fp+18C8 */ int x18C8;
-        /* fp+18CC */ int x18CC;
-        /* fp+18D0 */ int x18D0;
-        /* fp+18D4 */ UnkPlBonusBits x18d4;
-        /* fp+18D8 */ ft_800898B4_t x18d8;
-        /// Last Move Instance This Player Was Hit by
-        /* fp+18EC */ u16 x18ec_instancehitby;
-        /* fp+18F0 */ int x18F0;
-        /* fp+18F4 */ int x18F4;
-        /* fp+18F8 */ u8 x18F8;
-        /* fp+18F9 */ u8 x18f9;
-        /* fp+18FA */ u16 x18fa_model_shift_frames;
-        /* fp+18FC */ u8 x18FC;
-        /* fp+18FD */ u8 x18FD;
-        /* fp+1900 */ float x1900;
-        /* fp+1904 */ float x1904;
-        /* fp+1908 */ enum_t x1908;
-        /* fp+190C */ UNK_T x190C;
-        /* fp+1910 */ int x1910;
-        /* fp+1914 */ int x1914;
-        /* fp+1918 */ int int_value;
-        /* fp+191C */ float x191C;
-        /* fp+1920 */ float facing_dir;
-        /* fp+1924 */ int x1924;
-        /* fp+1928 */ float x1928;
-        /* fp+192C */ float x192c;
-        /* fp+1930 */ struct lb_80014638_arg0_t x1930;
-        /* fp+1948 */ int x1948;
-        /* fp+194C */ int x194C;
-        /* fp+1950 */ bool x1950;
-        /* fp+1954 */ float x1954;
-        /* fp+1958 */ float x1958;
-        /* fp+195C */ float x195c_hitlag_frames;
-    } dmg;
-    /* fp+1960 */ float x1960_vibrateMult;
-    /* fp+1964 */ float x1964;
-    /* fp+1968 */ u8 x1968_jumpsUsed;
-    /* fp+1969 */ u8 x1969_walljumpUsed;
-    /* fp+196C */ float hitlag_mul;
-    /* fp+1970 */ enum_t unk_msid;
-    /* fp+1974 */ Item_GObj* item_gobj;
-    /* fp+1978 */ Item_GObj* x1978; // held item
-    /* fp+197C */ HSD_GObj* x197C;  ///< bunny hood
-    /* fp+1980 */ HSD_GObj* x1980;
-    /* fp+1984 */ Item_GObj* x1984_heldItemSpec;
-    /* fp+1988 */ enum_t x1988;
-    /* fp+198C */ s32 x198C;
-    /* fp+1990 */ s32 x1990;
-    /* fp+1994 */ bool x1994;
-    /* fp+1998 */ float shield_health;
-    /* fp+199C */ float lightshield_amount;
-    /* fp+19A0 */ s32 x19A0_shieldDamageTaken;
-    /* fp+19A4 */ int x19A4;
-    /* fp+19A8 */ HSD_GObj* x19A8;
-    /* fp+19AC */ float specialn_facing_dir;
-    /* fp+19B0 */ enum_t x19B0;
-    /* fp+19B4 */ float shield_unk0;
-    /* fp+19B8 */ float shield_unk1;
-    /* fp+19BC */ s32 x19BC_shieldDamageTaken3;
-    /* fp+19C0 */ HitResult shield_hit;
-    /* fp+19E4 */ HitResult reflect_hit;
-    /* fp+1A08 */ HitResult absorb_hit;
-    /* fp+1A2C */ struct {
-        /* fp+1A2C */ float x1A2C_reflectHitDirection;
-        /* fp+1A30 */ s32 x1A30_maxDamage;
-        /* fp+1A34 */ float x1A34_damageMul;
-        /* fp+1A38 */ float x1A38_speedMul;
-        /// % damage over the maximum reflectable damage threshold
-        /* fp+1A3C */ s32 x1A3C_damageOver;
-    } ReflectAttr;
-    /* fp+1A40 */ struct {
-        /* fp+1A40 */ float x1A40_absorbHitDirection;
-        /// unconfirmed?
-        /* fp+1A44 */ s32 x1A44_damageTaken;
-        /// unconfirmed?
-        /* fp+1A48 */ s32 x1A48_hitsTaken;
-    } AbsorbAttr;
-    /* fp+1A4C */ float grab_timer;
-    /* fp+1A50 */ s8 x1A50;
-    /* fp+1A51 */ s8 x1A51;
-    /* fp+1A52 */ u8 x1A52;
-    /* fp+1A53 */ u8 x1A53;
-    /* fp+1A54 */ s32 x1A54;
-    /* fp+1A58 */ Fighter_GObj* victim_gobj;
-    /* fp+1A5C */ Fighter_GObj* x1A5C;
-    /* fp+1A60 */ Item_GObj* target_item_gobj;
-    /* fp+1A64 */ UNK_T x1A64;
-    /* fp+1A68 */ u16 x1A68;
-    /* fp+1A6A */ u16 x1A6A;
-    /* fp+1A6C */ float x1A6C;
-    /* fp+1A70 */ Vec3 x1A70;
-    /* fp+1A7C */ Vec3 x1A7C;
-    /* fp+x1A88 */ struct Fighter_x1A88_t x1A88;
-    /* fp+2004 */ int x2004;
-    /* fp+2008 */ s32 x2008;
-    /* fp+200C */ s32 x200C;
-    /* fp+2010 */ s32 x2010;
-    /* fp+2014 */ s32 x2014;
-    /* fp+2018 */ s32 x2018;
-    /* fp+201C */ s32 x201C;
-    /* fp+2020 */ s8 x2020;
-    /* fp+2021 */ s8 x2021;
-    /* fp+2022 */ s8 x2022;
-    /* fp+2024 */ s32 x2024;
-    /* fp+2028 */ int metal_timer;
-    /* fp+202C */ int metal_health;
-    /* fp+2030 */ s32 x2030;
-    /* fp+2034 */ s32 x2034;
-    /* fp+2038 */ s32 x2038;
-    /* fp+203C */ DObjList x203C;
-    /* fp+2044 */ u8 filler_x2044[0x2064 - 0x2044];
-    /* fp+2064 */ int x2064_ledgeCooldown;
-    /* fp+2068 */ s32 x2068_attackID;
-    /* fp+206C */ u16 x206C_attack_instance;
-    /* fp+206E */ short x206E;
-    /* fp+2070 */ union Struct2070 x2070;
-    /* fp+2074 */ struct Struct2074 x2074;
-    /* fp+208C */ s32 x208C;
-    /* fp+2090 */ u16 x2090;
-    /* fp+2092 */ u16 x2092;
-    /// GObj pointer of combo victim?
-    /* fp+2094 */ Fighter_GObj* x2094;
-    /* fp+2098 */ u16 x2098;
-    /* fp+209A */ u16 x209A;
-    /* fp+209C */ u16 x209C;
-    /* fp+20A0 */ HSD_JObj* x20A0_accessory;
-    /* fp+20A4 */ LbShadow x20A4;
-    /* fp+20AC */ HSD_GObj* unk_gobj;
-    /* fp+20B0 */ struct Fighter_x20B0_t {
-        Vec3 x0;
-        Vec3 xC;
-    } x20B0[3];
-    /* fp+20F8 */ float x20F8;
-    /* fp+20FC */ float x20FC;
-    /* fp+2100 */ s8 x2100;
-    /* fp+2101:0 */ u8 x2101_bits_0to6 : 7;
-    /* fp+2101:7 */ u8 x2101_bits_8 : 1;
-    /* fp+2102 */ s8 x2102;
-    /* fp+2103 */ s8 x2103;
-    /* fp+2104 */ int x2104;
-    /* fp+2108 */ int capture_timer;
-    /* fp+210C */ u8 wall_jump_input_timer;
-    /* fp+210C */ u8 filler_x210C[3];
-    /* fp+2110 */ float x2110_walljumpWallSide;
-    /* fp+2114 */ SmashAttr smash_attrs;
-    /* fp+213C */ s32 x213C;
-    /* fp+2140 */ float x2140;
-    /* fp+2144 */ int x2144;
-    /* fp+2148 */ s32 x2148;
-    /* fp+214C */ s32 x214C;
-    /* fp+2150 */ s32 x2150;
-    /* fp+2154 */ s32 x2154;
-    /* fp+2158 */ s32 x2158;
-    /* fp+215C */ s32 x215C;
-    /* fp+2160 */ s32 x2160;
-    /* fp+2164 */ int x2164;
-    /* fp+2168 */ int x2168;
-    /* fp+216C */ float unk_grab_val;
-    /* fp+2170 */ float x2170;
-    /* fp+2174 */ Vec x2174;
-    /* fp+2180 */ s32 x2180;
-    /* fp+2184 */ HSD_JObj* x2184;
-    /* fp+2188 */ S32Vec2 x2188;
-    /// callback struct. Not all of them used by fighter.c.
-    /* fp+2190 */ HSD_GObjEvent grab_cb;
-    /* fp+2194 */ HSD_GObjEvent x2194;
-    /* fp+2198 */ HSD_GObjInteraction grabbed_cb;
-#ifndef MSL_CORE_HOSTED
-    /* fp+219C */ HSD_GObjEvent input_cb;
-#endif
-    /* fp+21A0 */ HSD_GObjEvent anim_cb;
-    /* fp+21A4 */ HSD_GObjEvent phys_cb;
-    /* fp+21A8 */ HSD_GObjEvent coll_cb;
-#ifndef MSL_CORE_HOSTED
-    /* fp+21AC */ HSD_GObjEvent cam_cb;
-#endif
-    /* fp+21B0 */ HSD_GObjEvent accessory1_cb;
-    /* fp+21B4 */ HSD_GObjEvent accessory2_cb;
-    /* fp+21B8 */ HSD_GObjEvent accessory3_cb;
-    /* fp+21BC */ HSD_GObjEvent accessory4_cb;
-    /* fp+21C0 */ HSD_GObjEvent deal_dmg_cb;
-    /* fp+21C4 */ HSD_GObjEvent shield_hit_cb;
-    /* fp+21C8 */ HSD_GObjEvent reflect_hit_cb;
-    /* fp+21CC */ HSD_GObjEvent x21CC;
-    /* fp+21D0 */ HSD_GObjEvent hitlag_cb;
-    /* fp+21D4 */ HSD_GObjEvent pre_hitlag_cb;
-    /* fp+21D8 */ HSD_GObjEvent post_hitlag_cb;
-    /* fp+21DC */ HSD_GObjEvent take_dmg_cb;
-    /* fp+21E0 */ HSD_GObjEvent death1_cb;
-    /// @remarks Used. Internally Dead_Proc as evidenced by 800F5430.
-    /* fp+21E4 */ HSD_GObjEvent death2_cb;
-    /* fp+21E8 */ HSD_GObjEvent death3_cb;
-    /* fp+21EC */ HSD_GObjEvent x21EC;
-    /* fp+21F0 */ HSD_GObjEvent take_dmg_2_cb;
-    /* fp+21F4 */ HSD_GObjEvent hurtbox_detect_cb;
-    /* fp+21F8 */ HSD_GObjEvent x21F8;
-    /* fp+21FC */ UnkFlagStruct x21FC_flag;
-    /* fp+21FC */ u8 filler_x21FC[0x2200 - 0x21FD];
-    /* fp+2200 */ u32 cmd_vars[4];
-    /* fp+2210 */ union {
-        u32 throw_flags;
-        struct {
-            u8 throw_flags_b0 : 1;
-            u8 throw_flags_b1 : 1;
-            u8 throw_flags_b2 : 1;
-            u8 throw_flags_b3 : 1;
-            u8 throw_flags_b4 : 1;
-            u8 throw_flags_b5 : 1;
-            u8 throw_flags_b6 : 1;
-            u8 throw_flags_b7 : 1;
-        };
-    };
-    /* fp+2214 */ float cmd_timer;
     /* fp+2218:0 */ u8 allow_interrupt : 1;
     /* fp+2218:1 */ u8 x2218_b1 : 1;
     /* fp+2218:2 */ u8 x2218_b2 : 1;
@@ -1840,6 +1397,480 @@ struct Fighter {
     /* fp+222A:6 */ u8 x222A_b6 : 1;
     /* fp+222A:7 */ u8 x222A_b7 : 1;
 
+    /* fp+21A0 */ HSD_GObjEvent anim_cb;
+    /* fp+21A4 */ HSD_GObjEvent phys_cb;
+    /* fp+21A8 */ HSD_GObjEvent coll_cb;
+    /*  fp+88C */ s32 ecb_lock;
+    /*  fp+890 */ CmSubject* x890_cameraBox;
+    /*  fp+894 */ float cur_anim_frame;
+    /*  fp+898 */ float x898_unk;
+    /*  fp+89C */ float frame_speed_mul;
+    /*  fp+8A0 */ float x8A0_unk;
+    /*  fp+8A4 */ float x8A4_animBlendFrames;
+    /*  fp+8A8 */ float x8A8_anim_frame;
+    /*  fp+8AC */ HSD_JObj* x8AC_animSkeleton;
+    /*  fp+5E8 */ FighterBone* parts;
+    /*  fp+10C */ ftData* ft_data;
+    /*   fp+A4 */ Vec3 xA4_unk_vel;
+    /*   fp+D4 */ Vec3 xD4_unk_vel;
+    /*   fp+F0 */ float xF0_ground_kb_vel;
+    /*   fp+F4 */ float xF4_ground_attacker_shield_kb_vel;
+    /*  fp+100 */ float x100;
+    /*   fp+34 */ Vec3 x34_scale;
+    /*   fp+40 */ float x40;
+    /*  fp+618 */ u8 x618_player_id;
+    /*  fp+619 */ u8 x619_costume_id;
+    /*  fp+61A */ u8 x61A_controller_index;
+    /*  fp+61B */ u8 team;
+    /*  fp+61C */ s8 x61C;
+    /*  fp+61D */ u8 x61D;
+    /*  fp+61E */ u8 filler_x61E[0x620 - 0x61E];
+    /*  fp+620 */ struct {
+        /*  fp+620 */ Vec2 lstick;
+        /*  fp+628 */ Vec2 lstick1;
+        /*  fp+630 */ float x630;
+        /*  fp+634 */ float x634;
+        /*  fp+638 */ Vec2 cstick;
+        /*  fp+640 */ Vec2 cstick1;
+        /*  fp+648 */ float x648;
+        /*  fp+64C */ float x64C;
+        /*  fp+650 */ float x650;
+        /*  fp+654 */ float x654;
+        /*  fp+658 */ float x658;
+        /*  fp+65C */ HSD_Pad held_inputs;
+        /*  fp+660 */ HSD_Pad x660; ///< previous held inputs
+        /*  fp+664 */ HSD_Pad x664;
+        /*  fp+668 */ HSD_Pad x668; ///< pressed inputs
+        /*  fp+66C */ HSD_Pad x66C; ///< released inputs
+    } input;
+    // The axis groups use four adjacent counters each. Buttons latch
+    // during hitlag. Commands advance only on actionable input ticks.
+    union {
+        u8 msl_axes[12];
+        struct {
+            /*  fp+670 */ u8 x670_timer_lstick_tilt_x;
+            /*  fp+673 */ u8 x673;
+            /*  fp+676 */ u8 x676_x;
+            /*  fp+679 */ u8 x679_x;
+            /*  fp+671 */ u8 x671_timer_lstick_tilt_y;
+            /*  fp+674 */ u8 x674;
+            /*  fp+677 */ u8 x677_y;
+            /*  fp+67A */ u8 x67A_y;
+            /*  fp+672 */ u8 x672_input_timer_counter;
+            /*  fp+675 */ u8 x675;
+            /*  fp+678 */ u8 x678;
+            /*  fp+67B */ u8 x67B;
+        };
+    };
+    union {
+        u8 msl_edges[7];
+        struct {
+            /*  fp+67C */ u8 x67C;
+            /*  fp+67D */ u8 x67D;
+            /*  fp+67E */ u8 x67E;
+            /*  fp+67F */ u8 x67F;
+            /*  fp+680 */ u8 x680;
+            /*  fp+681 */ u8 x681;
+            /*  fp+682 */ u8 x682;
+        };
+    };
+    /*  fp+683 */ u8 x683;
+    /*  fp+684 */ u8 x684;
+    union {
+        u8 msl_commands[5];
+        struct {
+            /*  fp+685 */ u8 x685;
+            /*  fp+686 */ u8 x686;
+            /*  fp+687 */ u8 x687;
+            /*  fp+688 */ u8 x688;
+            /*  fp+689 */ u8 x689;
+        };
+    };
+    /*  fp+68A */ u8 x68A;
+    /*  fp+68B */ u8 x68B;
+    u16 msl_dynamic_hurt; // Priority 14, in hurt_capsules index order.
+    /* fp+119E */ u8 hurt_capsules_len;
+    /* fp+119F */ u8 x119F;
+    /* fp+1828 */ enum_t x1828;
+    /* fp+182C */ struct dmg {
+        /* fp+182C */ float x182c_behavior;
+        /* fp+1830 */ float x1830_percent;
+        /* fp+1834 */ float x1834;
+        // Cleared together by Fighter_ProcessHit_8006D1EC.
+        union {
+            u32 msl_damage[11];
+            struct {
+                /* fp+1838 */ float x1838_percentTemp;
+                /* fp+183C */ int x183C_applied;
+                /* fp+1840 */ int x1840;
+                /* fp+1850 */ float kb_applied;
+                /* fp+18A0 */ float x18a0;
+                /* fp+1914 */ int x1914;
+                /* fp+1918 */ int int_value;
+                /* fp+191C */ float x191C;
+                /* fp+1924 */ int x1924;
+                /* fp+1928 */ float x1928;
+                /* fp+1950 */ bool x1950;
+            };
+        };
+        /* fp+189C */ float x189C_unk_num_frames;
+        /* fp+18C8 */ int x18C8;
+        /* fp+18F0 */ int x18F0;
+        /* fp+18F4 */ int x18F4;
+        /* fp+18F8 */ u8 x18F8;
+        /* fp+18F9 */ u8 x18f9;
+        /* fp+18FA */ u16 x18fa_model_shift_frames;
+        /* fp+18FC */ u8 x18FC;
+        /* fp+18FD */ u8 x18FD;
+        /* fp+1910 */ int x1910;
+        /* fp+1954 */ float x1954;
+        /* fp+1958 */ float x1958;
+        /* fp+195C */ float x195c_hitlag_frames;
+        /* fp+1844 */ float facing_dir_1;
+        /* fp+1848 */ int x1848_kb_angle;
+        /* fp+184C */ int x184c_damaged_hurtbox;
+        /* fp+1854 */ Vec3 x1854_collpos;
+        /* fp+1860 */ u32 x1860_element;
+        /* fp+1864 */ int x1864;
+        /* fp+1868 */ HSD_GObj* x1868_source;
+        /* fp+186C */ int x186c;
+        // Second DmgResult overlay written by ftColl_8007A06C.  Its first
+        // word is direction, not a pointer.
+        // refs/melee/src/melee/ft/ftcoll.c::ftColl_8007A06C
+        /* fp+1870 */ float x1870;
+        /* fp+1874 */ int x1874;
+        /* fp+1878 */ int x1878;
+        /* fp+187C */ float x187c;
+        /* fp+1880 */ Vec3 x1880;
+        /* fp+188C */ int x188c;
+        /* fp+1890 */ int x1890;
+        /* fp+1894 */ HSD_GObj* x1894;
+        /* fp+1898 */ float x1898;
+        /// kb magnitude
+        /* fp+18A4 */ float x18A4_knockbackMagnitude;
+        /* fp+18A8 */ float x18A8;
+        /// in frames
+        /* fp+18AC */ int x18ac_time_since_hit;
+        /* fp+18B0 */ float armor0;
+        /* fp+18B4 */ float armor1;
+        /* fp+18B8 */ float x18B8;
+        /* fp+18BC */ float x18BC;
+        /* fp+18C0 */ int x18C0;
+        /// damage source ply number
+        /* fp+18C4 */ int x18c4_source_ply;
+        /* fp+18CC */ int x18CC;
+        /* fp+18D0 */ int x18D0;
+        /* fp+18D4 */ UnkPlBonusBits x18d4;
+        /* fp+18D8 */ ft_800898B4_t x18d8;
+        /// Last Move Instance This Player Was Hit by
+        /* fp+18EC */ u16 x18ec_instancehitby;
+        /* fp+1900 */ float x1900;
+        /* fp+1904 */ float x1904;
+        /* fp+1908 */ enum_t x1908;
+        /* fp+190C */ UNK_T x190C;
+        /* fp+1920 */ float facing_dir;
+        /* fp+192C */ float x192c;
+        /* fp+1930 */ struct lb_80014638_arg0_t x1930;
+        /* fp+1948 */ int x1948;
+        /* fp+194C */ int x194C;
+    } dmg;
+    /* fp+1960 */ float x1960_vibrateMult;
+    /* fp+1964 */ float x1964;
+    /* fp+1968 */ u8 x1968_jumpsUsed;
+    /* fp+1969 */ u8 x1969_walljumpUsed;
+    /* fp+196C */ float hitlag_mul;
+    /* fp+1970 */ enum_t unk_msid;
+    /* fp+1974 */ Item_GObj* item_gobj;
+    /* fp+1978 */ Item_GObj* x1978; // held item
+    /* fp+197C */ HSD_GObj* x197C;  ///< bunny hood
+    /* fp+1980 */ HSD_GObj* x1980;
+    /* fp+1984 */ Item_GObj* x1984_heldItemSpec;
+    /* fp+1988 */ enum_t x1988;
+    /* fp+198C */ s32 x198C;
+    /* fp+1990 */ s32 x1990;
+    /* fp+1994 */ bool x1994;
+    /* fp+1998 */ float shield_health;
+    /* fp+199C */ float lightshield_amount;
+    /* fp+19A0 */ s32 x19A0_shieldDamageTaken;
+    /* fp+19A4 */ int x19A4;
+    /* fp+19A8 */ HSD_GObj* x19A8;
+    /* fp+19AC */ float specialn_facing_dir;
+    /* fp+19B0 */ enum_t x19B0;
+    /*  fp+68C */ Vec3 x68C_transNPos;
+    /*  fp+698 */ Vec3 x698;
+    /*  fp+6A4 */ Vec3 x6A4_transNOffset;
+    /*  fp+6B0 */ Vec3 x6B0;
+    /*  fp+6BC */ float lstick_angle;
+    /*  fp+6C0 */ Vec3 x6C0;
+    /*  fp+6CC */ Vec3 x6CC;
+    /*  fp+6D8 */ Vec3 x6D8;
+    /*  fp+6E4 */ Vec3 x6E4;
+    /*  fp+6F0 */ CollData coll_data;
+    /*   fp+18 */ s32 x18;
+    /*   fp+1C */ MotionState* x1C_actionStateList;
+    /*   fp+20 */ MotionState* x20_actionStateList;
+    /*   fp+24 */ struct Fighter_WaitAnimData* x24;
+    /*   fp+28 */ u8 (*x28)[2];
+    /*   fp+44 */ Mtx x44_mtx;
+    /*  fp+104 */ u8 x104;
+    /*  fp+105 */ s8 x105;
+    /*  fp+106 */ s8 x106;
+    /*  fp+107 */ s8 x107;
+    /*  fp+108 */ HSD_Joint* x108_costume_joint;
+    /*  fp+110 */ ftCo_DatAttrs co_attrs;
+    /*  fp+294 */ itPickup x294_itPickup;
+    /*  fp+2C4 */ Vec2 x2C4;
+    /*  fp+2CC */ ftDonkeyAttributes* x2CC;
+    /*  fp+2D0 */ struct Fighter_x2D0_t {
+        /// @warning i didnt confirm these comments, they come from altimors
+        /// ghidra db
+        int x0;       ///< turn frames
+        float x4;     ///< turn threshold
+        float x8;     ///< x impulse
+        float xC;     ///< accel mult
+        float x10;    ///< speed mult
+        float x14[5]; ///< y impulse
+        int x28;      ///< state count
+        enum_t x2C;   ///< start state
+        enum_t x30;   ///< start state helmet
+    }* x2D0;          ///< multi jump stats
+    /*  fp+2D4 */ void* dat_attrs;
+    /*  fp+2D8 */ void* dat_attrs_backup;
+    /*  fp+2DC */ float x2DC;
+    /*  fp+2E0 */ float x2E0;
+    /*  fp+2E4 */ float x2E4;
+    /*  fp+2E8 */ float x2E8;
+    /*  fp+2EC */ float x2EC;
+    /*  fp+2F0 */ BoneDynamicsDesc dynamic_bone_sets[Ft_Dynamics_NumMax];
+    /*  fp+3E0 */ int dynamics_num;
+    /*  fp+3E4 */ CommandInfo x3E4_fighterCmdScript;
+    /*  fp+408 */ ColorOverlay x408;
+    /*  fp+488 */ ColorOverlay x488;
+    /*  fp+508 */ ColorOverlay x508;
+    /*  fp+588 */ HSD_LObj* x588;
+    /*  fp+58C */ u32 x58C;
+    /*  fp+590 */ FigaTree* x590;
+    /*  fp+594 */ union {
+        struct {
+            /* fp+594:0 */ u8 x594_b0 : 1;
+            /* fp+594:1 */ u8 x594_b1_loop : 1;
+            /* fp+594:2 */ u8 x594_b2 : 1;
+            /* fp+594:3 */ u8 x594_b3 : 1;
+            /* fp+594:4 */ u8 x594_b4 : 1;
+            /* fp+594:5 */ u8 x594_b5 : 1;
+            /* fp+594:6 */ u8 x594_b6 : 1;
+            /* fp+594:7 */ u8 x594_b7 : 1;
+            /* fp+596 */ struct {
+                /* fp+596:0 */ u8 x0 : 7;
+                /* fp+596:7 */ u16 x7 : 3;
+            } x596_bits;
+        };
+        struct {
+            u32 x594_pad : 10;
+            u32 x594_bits : 13;
+            u32 x594_pad2 : 3;
+            u32 x597_bits : 6; // FighterKind of this fighter's x590 FigaTree
+        };
+        /* fp+594 */ s32 x594_s32;
+    };
+    /*  fp+598 */ FigaTree* x598;
+    /*  fp+59C */ struct Fighter_x59C_t* x59C;
+    /*  fp+5A0 */ struct Fighter_x59C_t* x5A0;
+    /*  fp+5A4 */ UNK_T x5A4;
+    /*  fp+5A8 */ UNK_T x5A8;
+    /*  fp+5AC */ FtPartsVis x5AC;
+    /*  fp+5CC */ CostumeTObjList tobj_list;
+    /*  fp+5EC */ DObjList dobj_list;
+    /*  fp+5F4 */ struct {
+        /*  fp+5F4 */ s8 prev, idx;
+    } x5F4_arr[12];
+    /*  fp+60C */ void* x60C;
+    /*  fp+610 */ GXColor x610_color_rgba[2];
+    /*  fp+8B0 */ struct Fighter_x8B0_t {
+        int x0;
+        float x4;
+        float x8;
+        float xC;
+        s8 x10;
+        s8 x11;
+    } x8B0[5];
+    /*  fp+914 */ HitCapsule x914[4];
+    /*  fp+DF4 */ HitCapsule xDF4[2];
+    /* fp+1064 */ HitCapsule x1064_thrownHitbox;
+    /* fp+119C */ u8 x119C_teamUnk;
+    /* fp+119D */ u8 grabber_unk1;
+    /* fp+11A0 */ FighterHurtCapsule hurt_capsules[15];
+    /* fp+1614 */ struct Fighter_x1614_t {
+        f32 x0;
+        HSD_JObj* x4;
+        Vec3 x8;
+        Vec3 x14;
+        Vec3 x20;
+    } x1614[2];
+    /* fp+166C */ u8 x166C; ///< number of valid entries in x1670 array
+    /* fp+1670 */ struct Fighter_x1670_t {
+        /* +00 */ Vec3 v1;
+        /* +0C */ float v2;
+        /* +10 */ HSD_JObj* jobj;
+        /* +14 */ float x14;
+        /* +18 */ Vec3 x18;
+        /* +24 */ int x24;
+    } x1670[1]; ///< @todo figure out proper size
+    /* fp+1674 */ u8 filler_x1674[0x1828 - 0x1670 - 0x28];
+    /* fp+19B4 */ float shield_unk0;
+    /* fp+19B8 */ float shield_unk1;
+    /* fp+19BC */ s32 x19BC_shieldDamageTaken3;
+    /* fp+19C0 */ HitResult shield_hit;
+    /* fp+19E4 */ HitResult reflect_hit;
+    /* fp+1A08 */ HitResult absorb_hit;
+    /* fp+1A2C */ struct {
+        /* fp+1A2C */ float x1A2C_reflectHitDirection;
+        /* fp+1A30 */ s32 x1A30_maxDamage;
+        /* fp+1A34 */ float x1A34_damageMul;
+        /* fp+1A38 */ float x1A38_speedMul;
+        /// % damage over the maximum reflectable damage threshold
+        /* fp+1A3C */ s32 x1A3C_damageOver;
+    } ReflectAttr;
+    /* fp+1A40 */ struct {
+        /* fp+1A40 */ float x1A40_absorbHitDirection;
+        /// unconfirmed?
+        /* fp+1A44 */ s32 x1A44_damageTaken;
+        /// unconfirmed?
+        /* fp+1A48 */ s32 x1A48_hitsTaken;
+    } AbsorbAttr;
+    /* fp+1A4C */ float grab_timer;
+    /* fp+1A50 */ s8 x1A50;
+    /* fp+1A51 */ s8 x1A51;
+    /* fp+1A52 */ u8 x1A52;
+    /* fp+1A53 */ u8 x1A53;
+    /* fp+1A54 */ s32 x1A54;
+    /* fp+1A58 */ Fighter_GObj* victim_gobj;
+    /* fp+1A5C */ Fighter_GObj* x1A5C;
+    /* fp+1A60 */ Item_GObj* target_item_gobj;
+    /* fp+1A64 */ UNK_T x1A64;
+    /* fp+1A68 */ u16 x1A68;
+    /* fp+1A6A */ u16 x1A6A;
+    /* fp+1A6C */ float x1A6C;
+    /* fp+1A70 */ Vec3 x1A70;
+    /* fp+1A7C */ Vec3 x1A7C;
+    /* fp+x1A88 */ struct Fighter_x1A88_t x1A88;
+    /* fp+2004 */ int x2004;
+    /* fp+2008 */ s32 x2008;
+    /* fp+200C */ s32 x200C;
+    /* fp+2010 */ s32 x2010;
+    /* fp+2014 */ s32 x2014;
+    /* fp+2018 */ s32 x2018;
+    /* fp+201C */ s32 x201C;
+    /* fp+2020 */ s8 x2020;
+    /* fp+2021 */ s8 x2021;
+    /* fp+2022 */ s8 x2022;
+    /* fp+2024 */ s32 x2024;
+    /* fp+2028 */ int metal_timer;
+    /* fp+202C */ int metal_health;
+    /* fp+2030 */ s32 x2030;
+    /* fp+2034 */ s32 x2034;
+    /* fp+2038 */ s32 x2038;
+    /* fp+203C */ DObjList x203C;
+    /* fp+2044 */ u8 filler_x2044[0x2064 - 0x2044];
+    /* fp+2064 */ int x2064_ledgeCooldown;
+    /* fp+2068 */ s32 x2068_attackID;
+    /* fp+206C */ u16 x206C_attack_instance;
+    /* fp+206E */ short x206E;
+    /* fp+2070 */ union Struct2070 x2070;
+    /* fp+2074 */ struct Struct2074 x2074;
+    /* fp+208C */ s32 x208C;
+    /* fp+2090 */ u16 x2090;
+    /* fp+2092 */ u16 x2092;
+    /// GObj pointer of combo victim?
+    /* fp+2094 */ Fighter_GObj* x2094;
+    /* fp+2098 */ u16 x2098;
+    /* fp+209A */ u16 x209A;
+    /* fp+209C */ u16 x209C;
+    /* fp+20A0 */ HSD_JObj* x20A0_accessory;
+    /* fp+20A4 */ LbShadow x20A4;
+    /* fp+20AC */ HSD_GObj* unk_gobj;
+    /* fp+20B0 */ struct Fighter_x20B0_t {
+        Vec3 x0;
+        Vec3 xC;
+    } x20B0[3];
+    /* fp+20F8 */ float x20F8;
+    /* fp+20FC */ float x20FC;
+    /* fp+2100 */ s8 x2100;
+    /* fp+2101:0 */ u8 x2101_bits_0to6 : 7;
+    /* fp+2101:7 */ u8 x2101_bits_8 : 1;
+    /* fp+2102 */ s8 x2102;
+    /* fp+2103 */ s8 x2103;
+    /* fp+2104 */ int x2104;
+    /* fp+2108 */ int capture_timer;
+    /* fp+210C */ u8 wall_jump_input_timer;
+    /* fp+210C */ u8 filler_x210C[3];
+    /* fp+2110 */ float x2110_walljumpWallSide;
+    /* fp+2114 */ SmashAttr smash_attrs;
+    /* fp+213C */ s32 x213C;
+    /* fp+2140 */ float x2140;
+    /* fp+2144 */ int x2144;
+    /* fp+2148 */ s32 x2148;
+    /* fp+214C */ s32 x214C;
+    /* fp+2150 */ s32 x2150;
+    /* fp+2154 */ s32 x2154;
+    /* fp+2158 */ s32 x2158;
+    /* fp+215C */ s32 x215C;
+    /* fp+2160 */ s32 x2160;
+    /* fp+2164 */ int x2164;
+    /* fp+2168 */ int x2168;
+    /* fp+216C */ float unk_grab_val;
+    /* fp+2170 */ float x2170;
+    /* fp+2174 */ Vec x2174;
+    /* fp+2180 */ s32 x2180;
+    /* fp+2184 */ HSD_JObj* x2184;
+    /* fp+2188 */ S32Vec2 x2188;
+    /// callback struct. Not all of them used by fighter.c.
+    /* fp+2190 */ HSD_GObjEvent grab_cb;
+    /* fp+2194 */ HSD_GObjEvent x2194;
+    /* fp+2198 */ HSD_GObjInteraction grabbed_cb;
+#ifndef MSL_CORE_HOSTED
+    /* fp+219C */ HSD_GObjEvent input_cb;
+#endif
+#ifndef MSL_CORE_HOSTED
+    /* fp+21AC */ HSD_GObjEvent cam_cb;
+#endif
+    /* fp+21B0 */ HSD_GObjEvent accessory1_cb;
+    /* fp+21B4 */ HSD_GObjEvent accessory2_cb;
+    /* fp+21B8 */ HSD_GObjEvent accessory3_cb;
+    /* fp+21BC */ HSD_GObjEvent accessory4_cb;
+    /* fp+21C0 */ HSD_GObjEvent deal_dmg_cb;
+    /* fp+21C4 */ HSD_GObjEvent shield_hit_cb;
+    /* fp+21C8 */ HSD_GObjEvent reflect_hit_cb;
+    /* fp+21CC */ HSD_GObjEvent x21CC;
+    /* fp+21D0 */ HSD_GObjEvent hitlag_cb;
+    /* fp+21D4 */ HSD_GObjEvent pre_hitlag_cb;
+    /* fp+21D8 */ HSD_GObjEvent post_hitlag_cb;
+    /* fp+21DC */ HSD_GObjEvent take_dmg_cb;
+    /* fp+21E0 */ HSD_GObjEvent death1_cb;
+    /// @remarks Used. Internally Dead_Proc as evidenced by 800F5430.
+    /* fp+21E4 */ HSD_GObjEvent death2_cb;
+    /* fp+21E8 */ HSD_GObjEvent death3_cb;
+    /* fp+21EC */ HSD_GObjEvent x21EC;
+    /* fp+21F0 */ HSD_GObjEvent take_dmg_2_cb;
+    /* fp+21F4 */ HSD_GObjEvent hurtbox_detect_cb;
+    /* fp+21F8 */ HSD_GObjEvent x21F8;
+    /* fp+21FC */ UnkFlagStruct x21FC_flag;
+    /* fp+21FC */ u8 filler_x21FC[0x2200 - 0x21FD];
+    /* fp+2200 */ u32 cmd_vars[4];
+    /* fp+2210 */ union {
+        u32 throw_flags;
+        struct {
+            u8 throw_flags_b0 : 1;
+            u8 throw_flags_b1 : 1;
+            u8 throw_flags_b2 : 1;
+            u8 throw_flags_b3 : 1;
+            u8 throw_flags_b4 : 1;
+            u8 throw_flags_b5 : 1;
+            u8 throw_flags_b6 : 1;
+            u8 throw_flags_b7 : 1;
+        };
+    };
+    /* fp+2214 */ float cmd_timer;
     /* fp+222C */ union Fighter_FighterVars {
         /* fp+222C */ struct ftCaptain_FighterVars ca, gn;
         /* fp+222C */ struct ftDonkey_FighterVars dk;

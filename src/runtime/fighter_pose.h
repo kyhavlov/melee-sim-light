@@ -115,6 +115,10 @@ typedef struct MslFighterPose {
     MslFighterPoseJoint* joints;
     MslFighterPoseTrack* tracks;
     struct {
+#ifdef MSL_NATIVE_POSE
+        int32_t link[MSL_FIGHTER_POSE_ECB_JOINT_CAPACITY];
+        uint8_t width;
+#endif
         uint16_t origin;
         uint16_t joint_count;
         uint16_t joints[MSL_FIGHTER_POSE_ECB_JOINT_CAPACITY];
@@ -168,11 +172,16 @@ typedef struct MslCurve {
     uint16_t length;
     uint8_t op, last;
 } MslCurve;
+typedef struct MslEulerRun {
+    uint32_t curve[3];
+    int8_t start[3];
+} MslEulerRun;
 #endif
 
 typedef struct MslFighterPosePrograms {
 #ifdef MSL_NATIVE_POSE
     MslCurve* curves;
+    MslEulerRun* euler;
     uint32_t* curve_offsets;
     size_t curve_count;
 #endif
@@ -193,6 +202,9 @@ int msl_fighter_pose_init(MslFighterPose* pose, uint8_t player_count);
 int msl_fighter_pose_programs_init(MslFighterPosePrograms* programs);
 void msl_fighter_pose_programs_deinit(MslFighterPosePrograms* programs);
 #ifdef MSL_NATIVE_POSE
+// Returns -1 for independent per-joint playback.
+int msl_body_active(HSD_JObj*);
+bool msl_body_project(Fighter*, HSD_JObj*);
 bool msl_body_blend(Fighter*, HSD_JObj*, float, float);
 bool msl_body_start(Fighter*, HSD_JObj*, float start, float rate, bool loop,
                     bool reuse);

@@ -2,6 +2,7 @@
 #ifdef MSL_CORE_NATIVE
 #include <runtime/context.h>
 #include <runtime/relocation.h>
+#include <runtime/secondary.h>
 #endif
 
 #include "it_266F.h"
@@ -1041,6 +1042,7 @@ static HSD_GObj* Item_8026862C(SpawnItem* spawnItem)
         Item_8026849C(gobj);
         it_8027163C(gobj);
         Item_80268560(gobj);
+#ifndef MSL_CORE_HOSTED
         HSD_GObj_SetupProc(gobj, Item_802693E4, 0);
         HSD_GObj_SetupProc(gobj, Item_80269528, 1);
         HSD_GObj_SetupProc(gobj, Item_802697D4, 4);
@@ -1051,6 +1053,7 @@ static HSD_GObj* Item_8026862C(SpawnItem* spawnItem)
         HSD_GObj_SetupProc(gobj, Item_80269C5C, 13);
         HSD_GObj_SetupProc(gobj, Item_8026A294, 14);
         HSD_GObj_SetupProc(gobj, Item_8026A788, 16);
+#endif
         Item_80267130(gobj, spawnItem);
         Item_8026A810(gobj);
         foobar(gobj);
@@ -1928,6 +1931,67 @@ static void Item_8026A788(HSD_GObj* gobj)
                     item_data->xB68, 0.0f, 0, dynamicBones->flags, 0, 1);
     }
 }
+
+#ifdef MSL_CORE_HOSTED
+// Item_8026862C installs the same ten priorities on every successful
+// spawn. The owning list is the source order for each of them. Re-read
+// the successor after the callback: it may remove another item or append
+// a child that also runs at this priority.
+void msl_items(HSD_GObjContext* context, HSD_GObj* g, unsigned phase)
+{
+    HSD_GObjProc current;
+    current.s_link = phase;
+    context->current_proc = &current;
+    do {
+        if (g->classifier != HSD_GOBJ_CLASS_ITEM) {
+            g = g->next;
+            continue;
+        }
+        context->current_proc_gobj = g;
+        switch (phase) {
+        case 0:
+            Item_802693E4(g);
+            break;
+        case 1:
+            Item_80269528(g);
+            break;
+        case 4:
+            Item_802697D4(g);
+            break;
+        case 5:
+            Item_80269978(g);
+            break;
+        case 9:
+            Item_80269A9C(g);
+            break;
+        case 11:
+            Item_80269B60(g);
+            break;
+        case 12:
+            Item_80269BE4(g);
+            break;
+        case 13:
+            Item_80269C5C(g);
+            break;
+        case 14:
+            Item_8026A294(g);
+            break;
+        case 16:
+            Item_8026A788(g);
+            break;
+        }
+        HSD_GObj* next = g->next;
+        if (__builtin_expect(context->pending.b1, 0)) {
+            context->pending.b0 = 1;
+            HSD_GObjPLink_80390228(g);
+            context->pending.flags = 0;
+        }
+        g = next;
+    } while (g);
+    context->current_proc_gobj = NULL;
+    context->current_proc = NULL;
+}
+#endif
 
 static void Item_8026A810(HSD_GObj* gobj)
 {

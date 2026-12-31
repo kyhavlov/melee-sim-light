@@ -327,6 +327,34 @@ float dummy(void)
     return 2.0f;
 } // needed here to force order of floats in .sdata2 section
 
+// Camera_8002A768 applies the same pitch and pan to each ray. Keep
+// the two lbVector_Rotate operations and rounded second products in order.
+unsigned msl_camera_clip_rays(Vec3** out, const Vec3* rays,
+                              const Vec3* eye, float pitch, float pan)
+{
+    float sa = lbVector_Sin(pitch);
+    float ca = lbVector_Cos(pitch);
+    float sb = lbVector_Sin(pan);
+    float cb = lbVector_Cos(pan);
+    unsigned mask = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        float a = __fmadds(rays[i].y, sa, rays[i].z * ca);
+        float y = __fmsubs(rays[i].y, ca, rays[i].z * sa);
+        float x = __fmadds(rays[i].x, cb, a * sb);
+        float z = __fmsubs(a, cb, rays[i].x * sb);
+        if (z < -0.001f) {
+            float scale = -eye->z / z;
+            x = x * scale + eye->x;
+            y = y * scale + eye->y;
+            z = z * scale + eye->z;
+        } else {
+            mask |= 1 << i;
+        }
+        *out[i] = (Vec3){ x, y, z };
+    }
+    return mask;
+}
+
 /// 8000DC6C - compute a -= 2*<a,b>*b. When b has unit length, this mirrors a
 /// at the plane that is perpendicular to b and contains the origin.
 void lbVector_Mirror(Vec3* a, Vec3* unit_mirror_axis)

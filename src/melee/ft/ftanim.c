@@ -434,6 +434,11 @@ void ftAnim_8006E9B4(Fighter_GObj* gobj)
             blend_t_inv = 1.0F - blend_t;
         }
         ftAnim_8006E7B8(fp, FtPart_TopN);
+#ifdef MSL_NATIVE_POSE
+        if (!blend_t_inv && !Fighter_AnimFlag(fp, 0) &&
+            msl_body_project(fp, anim_jobj))
+            goto msl_done;
+#endif
         if (!msl_advance_body(fp, anim_jobj, true)) {
             if (Fighter_AnimFlag(fp, 0)) {
                 ftAnim_8006E054(
@@ -454,6 +459,7 @@ void ftAnim_8006E9B4(Fighter_GObj* gobj)
         }
     }
 
+msl_done:
     if (Fighter_AnimFlag(fp, 2)) {
         if (ftAnim_8006F3DC(gobj) < fp->cur_anim_frame) {
             fp->x898_unk += fp->cur_anim_frame + fp->frame_speed_mul;
@@ -661,6 +667,12 @@ bool ftAnim_IsFramesRemaining(Fighter_GObj* gobj)
 {
     Fighter* fp = GET_FIGHTER(gobj);
     int i;
+#ifdef MSL_NATIVE_POSE
+    int active = msl_body_active(fp->x8A4_animBlendFrames == 0
+                                     ? GET_JOBJ(gobj) : fp->x8AC_animSkeleton);
+    if (active >= 0)
+        return active;
+#endif
 
     if (fp->x8A4_animBlendFrames == 0.0F) {
         for (i = 0; i < ftPartsTable[fp->kind]->parts_num; i++) {

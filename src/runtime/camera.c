@@ -292,9 +292,7 @@ static void headless_camera_build_view(Mtx view, Vec3* eye, float* fov,
     Vec3 camera_up;
     Vec3 look;
     Vec3 right;
-    Vec3 rotated_up;
     Vec3 up;
-    Mtx roll_rotation;
 
     // Camera_8002AF68 adds the current quake translation when publishing the
     // HSD CObj used by Camera_80030BBC. The raw transform accessors omit it.
@@ -336,17 +334,20 @@ static void headless_camera_build_view(Mtx view, Vec3* eye, float* fov,
     // paired-single signed-zero and rounding steps are part of the matrix
     // consumed by PSMTXInverse.
     // refs/melee/src/sysdolphin/baselib/cobj.c::roll2upvec
-    PSMTXRotAxisRad(roll_rotation, &camera_forward, -0.0F);
-    PSMTXMultVecSR(roll_rotation, &camera_up, &rotated_up);
-    PSVECNormalize(&rotated_up, &camera_up);
-
-    // Exact release-SDK C_MTXLookAt operation order. VECNormalize and
-    // VECCrossProduct resolve to the paired-single implementations in retail.
-    // refs/melee/extern/dolphin/src/dolphin/mtx/{mtx.c,vec.c}
-    look.x = eye->x - interest.x;
-    look.y = eye->y - interest.y;
-    look.z = eye->z - interest.z;
-    PSVECNormalize(&look, &look);
+    // PSMTXRotAxisRad(-0) has unit diagonals and signed zero off
+    // diagonals. The extra normalization in the SDK never changes the
+    // signs of this unit axis. Preserve zero components when projecting.
+    if (!camera_up.x || !camera_up.y || !camera_up.z) {
+        Mtx m;
+        PSMTXRotAxisRad(m, &camera_forward, -0.0F);
+        PSMTXMultVecSR(m, &camera_up, &camera_up);
+    }
+    PSVECNormalize(&camera_up, &camera_up);
+    // Reciprocal length depends only on squares. Reuse it implicitly
+    // and take the direction from the actual reverse subtraction.
+    look.x = copysignf(camera_forward.x, eye->x - interest.x);
+    look.y = copysignf(camera_forward.y, eye->y - interest.y);
+    look.z = copysignf(camera_forward.z, eye->z - interest.z);
     PSVECCrossProduct(&camera_up, &look, &right);
     PSVECNormalize(&right, &right);
     PSVECCrossProduct(&look, &right, &up);

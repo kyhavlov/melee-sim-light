@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 #define ENVS 8
-#define MAX_REGIONS 12
+#define MAX_REGIONS 16
 #define MAX_SITES 4096
 #define MAX_PENDING 8
 #define FRAMES 10
@@ -134,6 +134,10 @@ static void on_single_step(int signal_number, siginfo_t* info, void* context)
 static void add_region(const char* name, const void* begin, size_t size)
 {
     uintptr_t page = audit->page;
+    if (audit->region_count >= MAX_REGIONS) {
+        fprintf(stderr, "shared write audit has no slot for %s\n", name);
+        exit(1);
+    }
     Region* region = &audit->regions[audit->region_count++];
     region->begin = (uintptr_t) begin & ~(page - 1);
     region->end = ((uintptr_t) begin + size + page - 1) & ~(page - 1);
@@ -254,6 +258,8 @@ int main(int argc, char** argv)
                pose->track_node_count * sizeof(*pose->track_nodes));
     add_region("offsets", pose->curve_offsets,
                pose->track_node_count * sizeof(*pose->curve_offsets));
+    add_region("euler", pose->euler,
+               pose->node_count * sizeof(*pose->euler));
     add_region("curves", pose->curves,
                pose->curve_count * sizeof(*pose->curves));
     add_region("pose-hash", pose->program_hash,

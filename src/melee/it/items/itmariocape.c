@@ -76,7 +76,12 @@ void it_2725_Logic41_PickedUp(Item_GObj* gobj)
     Item* ip = GET_ITEM(gobj);
     ip->xDAC_itcmd_var0 = ip->xDB0_itcmd_var1 = 0;
     if (ip->owner != NULL) {
-        if (ftLib_800865CC(gobj) != 1) {
+        // it_2725_Logic41_PickedUp passes the article itself to
+        // ftLib_GetGroundAir. Retail reads the word at +0xE0, which in
+        // Item is +0xD4 (first dynamic bone) + 8 (dyn_desc) + 4 (count).
+        // refs/melee/src/melee/{it/kinds/itmariocape.c,ft/ftlib.c,
+        //                      it/types.h,lb/types.h}
+        if (ip->xD4_dynamicBones[0].dyn_desc.count != 1) {
             Item_80268E5C(gobj, 0, ITEM_ANIM_UPDATE);
         } else {
             Item_80268E5C(gobj, 1, ITEM_ANIM_UPDATE);

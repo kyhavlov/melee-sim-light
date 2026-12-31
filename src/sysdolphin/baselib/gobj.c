@@ -150,7 +150,7 @@ void HSD_GObj_80390CFC(void)
 #include <melee/ft/fighter.h>
 #include "runtime/secondary.h"
 
-static void msl_run_events(HSD_GObjContext* context, u64 proc_link_mask,
+void msl_run_events(HSD_GObjContext* context, u64 proc_link_mask,
                            HSD_GObjProc* proc)
 {
     while (proc != NULL) {
@@ -201,88 +201,6 @@ static void msl_run_events(HSD_GObjContext* context, u64 proc_link_mask,
     }
 }
 
-// The source Fighter_Create installs the same fifteen phases on each member of
-// link 8. Each runs in entity order, including secondary fighters. Only
-// the stage/item queues are dynamic. Read the second head AFTER the
-// fighters, since they can create and destroy items at this very priority.
-static inline __attribute__((always_inline)) void
-msl_run_priority(HSD_GObjContext* context, u64 mask, int priority,
-                 HSD_GObjEvent phase)
-{
-    context->current_proc_priority = priority;
-    HSD_GObjProc** heads = &context->proc_heads[2 * priority];
-    if (heads[0])
-        msl_run_events(context, mask, heads[0]);
-    if (phase && !(mask & (UINT64_C(1) << MSL_FIGHTER_LINK)) &&
-        context->init_data.p_link_max >= MSL_FIGHTER_LINK)
-    {
-        HSD_GObj* member = context->entities->fighters;
-        // The action, item and effect interpreters observe the current
-        // s_link. No process record is stored in the match for a fighter.
-        HSD_GObjProc active;
-        active.s_link = priority;
-        context->current_proc = &active;
-        while (member) {
-            if (member->classifier == HSD_GOBJ_CLASS_FIGHTER) {
-                context->current_proc_gobj = member;
-#ifdef MSL_SUBSYSTEM_PROFILE
-                uint64_t started = msl_profile_cycles();
-#endif
-                phase(member);
-#ifdef MSL_SUBSYSTEM_PROFILE
-                msl_profile_add_owner((uintptr_t) phase,
-                                      msl_profile_cycles() - started);
-#endif
-                if (__builtin_expect(context->pending.b1, 0)) {
-                    HSD_GObj* next = member->next;
-                    context->pending.b0 = 1;
-                    HSD_GObjPLink_80390228(member);
-                    context->pending.flags = 0;
-                    member = next;
-                    continue;
-                }
-            }
-            member = member->next;
-        }
-        context->current_proc_gobj = NULL;
-        context->current_proc = NULL;
-    }
-    if (heads[1])
-        msl_run_events(context, mask, heads[1]);
-}
-
-__attribute__((hot, optimize("O3"))) void
-msl_run_gameplay(HSD_GObjContext* context, u64 proc_link_mask)
-{
-    context->proc_epoch += 1;
-    if (context->proc_epoch > 2) {
-        context->proc_epoch = 0;
-    }
-#define MSL_PRIORITY(n, fn)                                                    \
-    do {                                                                       \
-        if ((n) > context->init_data.gproc_pri_max)                            \
-            return;                                                            \
-        msl_run_priority(context, proc_link_mask, (n), (fn));                  \
-    } while (0)
-    MSL_PRIORITY(0, Fighter_8006A1BC);
-    MSL_PRIORITY(1, Fighter_8006A360);
-    MSL_PRIORITY(2, Fighter_8006ABA0);
-    MSL_PRIORITY(3, Fighter_Spaghetti_8006AD10);
-    MSL_PRIORITY(4, Fighter_procUpdate);
-    MSL_PRIORITY(5, NULL);
-    MSL_PRIORITY(6, Fighter_procMap);
-    MSL_PRIORITY(7, Fighter_8006C5F4);
-    MSL_PRIORITY(8, Fighter_CallAcessoryCallbacks_8006C624);
-    MSL_PRIORITY(9, Fighter_8006C80C);
-    MSL_PRIORITY(10, NULL);
-    MSL_PRIORITY(11, NULL);
-    MSL_PRIORITY(12, Fighter_UnkProcessGrab_8006CA5C);
-    MSL_PRIORITY(13, Fighter_8006CB94);
-    MSL_PRIORITY(14, Fighter_ProcessHit_8006D1EC);
-    MSL_PRIORITY(15, NULL);
-}
-
-
 void msl_chain_stage(HSD_GObjContext* context, u64 mask, MslChainQueue* queue)
 {
     if (context->init_data.gproc_pri_max < 16)
@@ -311,28 +229,6 @@ void msl_chain_stage(HSD_GObjContext* context, u64 mask, MslChainQueue* queue)
     }
 }
 
-__attribute__((hot, optimize("O3"))) void
-msl_run_secondary(HSD_GObjContext* context, u64 proc_link_mask)
-{
-    int priority;
-    // The fighter half of phase 16 is complete.
-    if (context->init_data.gproc_pri_max < 16)
-        return;
-    context->current_proc_priority = 16;
-    if (context->proc_heads[33])
-        msl_run_events(context, proc_link_mask, context->proc_heads[33]);
-    MSL_PRIORITY(17, NULL);
-    MSL_PRIORITY(18, Fighter_UnkCallCameraCallback_8006D9EC);
-    MSL_PRIORITY(19, NULL);
-    MSL_PRIORITY(20, NULL);
-    MSL_PRIORITY(21, NULL);
-    MSL_PRIORITY(22, Fighter_8006DA4C);
-#undef MSL_PRIORITY
-    for (priority = 23; priority <= context->init_data.gproc_pri_max;
-         ++priority) {
-        msl_run_priority(context, proc_link_mask, priority, NULL);
-    }
-}
 void HSD_GObj_80390CFC(void)
 {
     HSD_GObjContext* context = msl_core_gobj_context();

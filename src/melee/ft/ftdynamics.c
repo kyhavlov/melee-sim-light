@@ -139,7 +139,7 @@ static bool ftCo_DynamicsOwnsHurtCapsule(Fighter* fp, DynamicsDesc* desc)
              ++hurt_index)
         {
             if (fp->hurt_capsules[hurt_index].capsule.bone == joint) {
-                fp->hurt_capsules[hurt_index].capsule.x24_b7 = true;
+                fp->msl_dynamic_hurt |= 1u << hurt_index;
                 retained = true;
             }
         }
@@ -151,9 +151,7 @@ void ftCo_HeadlessPruneDynamics(Fighter* fp)
 {
     ssize_t i;
 
-    for (i = 0; i < fp->hurt_capsules_len; ++i) {
-        fp->hurt_capsules[i].capsule.x24_b7 = false;
-    }
+    fp->msl_dynamic_hurt = 0;
 
     // Fighter dynamics only mutate their secondary JObj chains. In the
     // headless gameplay graph, a chain remains live when a source hurt
@@ -200,13 +198,9 @@ __attribute__((optimize("O2")))
 #endif
 void ftCo_HeadlessPublishDynamicHurtCapsules(Fighter* fp)
 {
-    u32 hurt_index;
-
-    for (hurt_index = 0; hurt_index < fp->hurt_capsules_len; ++hurt_index) {
-        FighterHurtCapsule* hurt = &fp->hurt_capsules[hurt_index];
-        if (hurt->capsule.x24_b7) {
-            lbColl_800083C4(&hurt->capsule);
-        }
+    for (u32 active = fp->msl_dynamic_hurt; active; active &= active - 1) {
+        unsigned i = __builtin_ctz(active);
+        lbColl_800083C4(&fp->hurt_capsules[i].capsule);
     }
 }
 #endif

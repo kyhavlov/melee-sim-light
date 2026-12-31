@@ -29,6 +29,7 @@ bool msl_dynamics_angle_greater_value(Vec3* a, Vec3* b, float threshold,
 
 // These are private single-precision approximations in lbvector.c. Their
 // original private names collide with hosted libc's ISO C declarations.
+unsigned msl_camera_clip_rays(Vec3**, const Vec3*, const Vec3*, float, float);
 static float lbVector_Sin(float angle);
 static float lbVector_Cos(float angle);
 

@@ -60,11 +60,68 @@ static int msl_check_curves(const MslFighterPosePrograms* pg) {
          pg->curve_count, tracks, steps, changed);
   return 0;
 }
+// Compare the independent three-channel clock with the source decoder,
+// including an interruption after a table sample. Compare local time as
+// well as published values so the next key cannot silently drift.
+static int msl_check_euler(const MslFighterPosePrograms* pg) {
+  uint64_t nodes = 0, steps = 0;
+  unsigned random = 0x8c200f05;
+  for (unsigned i = 0; i < pg->node_count; ++i) {
+    if (!pg->euler[i].curve[0]) continue;
+    ++nodes;
+    const MslFighterPoseProgramNode* meta = &pg->nodes[i];
+    const MslFighterPoseProgram* p = &pg->programs[meta->program_index];
+    for (unsigned pass = 0; pass < 4; ++pass) {
+      MslFighterPoseTrack tracks[3] = {0};
+      HSD_JObj a = {0}, b = {0};
+      MslFighterPoseJoint reference = {.joint = &a};
+      MslFighterPoseJoint actor = {.joint = &b, .program_is_figa = 1, .program_node_index = i};
+      MslPoseCommand slot = {0};
+      MslFighterPose pose = {.joints = &actor, .msl_stream = &slot};
+      MslCurveCursor* state = (void*)&slot;
+      float start = pass == 0 ? 0 : pass == 1 ? -.375f : pass == 2 ? .25f : (float)(p->sample_count / 3);
+      actor.curr_frame = start;
+      actor.last_table_frame = pass == 3 ? (unsigned) start : MSL_FIGHTER_POSE_TABLE_FRAME_NONE;
+      for (unsigned k = 0; k < 3; ++k) {
+        const FigaTrack* source = p->tree->tracks + meta->track_start + k;
+        MslFighterPoseTrack* track = tracks + source->obj_type - 1;
+        init_track(track, source);
+        request_track(track, start);
+        if (pass == 3) interpret_track(&reference, track, 0, false, NULL);
+      }
+      for (unsigned tick = 0; tick < 21; ++tick) {
+        random = 1664525u * random + 1013904223u;
+        float rate = tick == 0 && pass != 3 ? 0 : pass == 0 ? 1.125f
+                     : pass == 2 ? (tick & 1 ? (float)p->sample_count : -.5f)
+                     : (float)(random >> 8) * 0x1.4p-23f;
+        bool publish = (random >> 28) > 1;
+        a.flags = b.flags = 0;
+        if (!msl_advance_euler(&pose, &actor, rate, publish)) return 1;
+        for (unsigned k = 0; k < 3; ++k) {
+          interpret_track(&reference, tracks + k, rate, publish, NULL);
+          if (memcmp(&tracks[k].time, &state->t[k], sizeof(float))) {
+            fprintf(stderr, "curve time node %u pass %u tick %u axis %u\n", i, pass, tick, k);
+            return 1;
+          }
+        }
+        ++steps;
+        if (a.flags != b.flags || memcmp(&a.rotate, &b.rotate, sizeof(a.rotate))) {
+          fprintf(stderr, "curve output node %u pass %u tick %u\n", i, pass, tick);
+          return 1;
+        }
+      }
+    }
+  }
+  printf("Euler groups=%lu steps=%lu\n", nodes, steps);
+  return !nodes;
+}
+
 int main(int argc, char** argv) {
   MslCoreGameData* data = calloc(1, sizeof(*data));
   if (argc != 2 || !data || msl_core_game_data_init(data, argv[1]) != 0) return 2;
   msl_core_bind_game_data(data);
   int rc = msl_check_curves(&data->fighter_pose_programs);
+  if (!rc) rc = msl_check_euler(&data->fighter_pose_programs);
   msl_core_game_data_deinit(data);
   free(data);
   return rc;
