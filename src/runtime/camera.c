@@ -437,6 +437,69 @@ bool msl_camera_stadium_monitor_fits(const Vec3* point, bool widescreen)
     return x >= 62.0F && x <= 578.0F && y >= 40.0F && y <= 440.0F;
 }
 
+#if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM)
+typedef struct {
+    Vec3 eye, axis;
+    float horizontal_sq, length_sq, slope, margin;
+} MslFrustum;
+
+static inline bool msl_bounded_point(Vec3 p)
+{
+    return (fabsf(p.x) <= 1024.f) & (fabsf(p.y) <= 1024.f) &
+           (fabsf(p.z) <= 1024.f);
+}
+
+static inline void msl_frustum_init(MslFrustum* view)
+{
+    Vec3 target;
+    float fov;
+    msl_camera_get_render_transform(&view->eye, &target, &fov);
+    Vec3 d = { view->eye.x - target.x, view->eye.y - target.y,
+               view->eye.z - target.z };
+    view->axis = d;
+    view->horizontal_sq = d.x * d.x + d.z * d.z;
+    view->length_sq = view->horizontal_sq + d.y * d.y;
+    bool regular = msl_bounded_point(view->eye) & msl_bounded_point(target) &
+                   (fov >= 10.f) & (fov <= 60.f) & (view->length_sq >= 16.f) &
+                   (view->horizontal_sq >= .5f * view->length_sq);
+
+    // Inner cone only. In this interval tanf uses quadrant zero. With
+    // y = angle * 4/pi and y^2 < .45, the polynomials in MSL/trigf.c
+    // give sin(y*pi/4)/y >= .78539 - .081*y^2 and cos <= 1 - .30*y^2.
+    // Thus .0086 per degree is below the half-angle tangent even after
+    // rounding. Shrink the horizontal aspect from 1.2173333 as well.
+    view->slope = regular ? .0086f * fov : 0.f;
+    view->margin = 2.f * (fabsf(d.x) + fabsf(d.y) + fabsf(d.z));
+}
+
+// For the roll-zero camera let h = length(axis.xz), l = length(axis).
+// The unnormalized right, up and depth projections below are scaled by
+// h, h*l and l respectively. Test the squared ratios without division.
+//
+// The 1024 coordinate bound and h/l >= sqrt(.5) keep the roll2upvec
+// branch and both cross products well conditioned. The frsqrte table
+// endpoints bound relative seed error by .00019, hence below 1e-6 after
+// PSVECNormalize's Newton step including rounding. Allowing 2e-5 per
+// basis vector gives < .08 units of projection error for |eye-p| < 3548,
+// including the rounded dots. Subtracting at least two depth units leaves
+// > .17 on both axes at the minimum slope, covering both errors. Never
+// infer an offscreen bit here. Edges still use the retail integer cast.
+static inline bool msl_frustum_contains(const MslFrustum* view, const Vec3* p)
+{
+    Vec3 d = view->axis;
+    Vec3 r = { view->eye.x - p->x, view->eye.y - p->y, view->eye.z - p->z };
+    float side = d.z * r.x - d.x * r.z;
+    float along = d.x * r.x + d.z * r.z;
+    float up = view->horizontal_sq * r.y - d.y * along;
+    float depth = (along + d.y * r.y) - view->margin;
+    float radius = depth * view->slope;
+    float limit = radius * radius * view->horizontal_sq;
+    return msl_bounded_point(*p) & (depth > 0.f) &
+           (side * side * view->length_sq < 1.45f * limit) &
+           (up * up < limit);
+}
+#endif
+
 void msl_camera_publish_match_visibility(Fighter_GObj* const* fighters,
                                          int fighter_count, bool magnifier_enabled,
                                          const MslCoreStageEvents* events)
@@ -451,6 +514,10 @@ void msl_camera_publish_match_visibility(Fighter_GObj* const* fighters,
     bool deadup_view_ready = false;
     int i;
 
+#if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM)
+    MslFrustum volume;
+    msl_frustum_init(&volume);
+#endif
     for (i = 0; i < fighter_count; ++i) {
         Fighter_GObj* gobj = fighters[i];
         Fighter* fp = GET_FIGHTER(gobj);
@@ -485,6 +552,12 @@ void msl_camera_publish_match_visibility(Fighter_GObj* const* fighters,
         if (subject == NULL || fp->x2229_b3 || fp->x2220_b7) {
             fp->x221F_b0 = false;
         } else {
+#if defined(MSL_CORE_NATIVE) && !defined(MSL_CORE_WASM)
+            if (!view_ready && msl_frustum_contains(&volume, &subject->x1C)) {
+                fp->x221F_b0 = false;
+                continue;
+            }
+#endif
             if (!view_ready) {
                 float fov;
                 headless_camera_build_view(view, &eye, &fov, false);

@@ -4,6 +4,8 @@
 #include "ft/chara/ftCommon/forward.h"
 #include "runtime/wire.h"
 #include "runtime/context.h"
+#include "runtime/camera.h"
+#include "runtime/source_state.h"
 #include "runtime/match.h"
 #include "gm/gm_1601.h"
 #include "pl/player.h"
@@ -13,6 +15,45 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static int msl_test_visibility(MslCoreMatch* match)
+{
+    Camera* camera = &msl_core_source_match_state()->camera.camera;
+    Camera saved = *camera;
+    Fighter* fp = GET_FIGHTER(match->fighters[0]);
+    Fighter fighter = *fp;
+    CmSubject subject = { 0 };
+    MslCoreStageEvents events = { 0 };
+    fp->x890_cameraBox = &subject;
+    fp->x2220_b7 = fp->x2229_b3 = 0;
+    camera->transform.position = (Vec3) { 0, 0, 100 };
+    camera->transform.interest = (Vec3) { 0, 0, 0 };
+    camera->transform.fov = 38;
+    camera->translation = (Vec2) { 3, -4 };
+
+    // At depth 100 these edges are about 41.916 and 34.433 units
+    // from center. A fractional negative pixel truncates to zero.
+    static const struct {
+        float x, y;
+        int outside;
+    } points[] = {
+        { 0, 0, 0 }, { 41.90f, 0, 0 }, { 41.93f, 0, 1 },
+        { -42, 0, 0 }, { -42.1f, 0, 1 }, { 0, 34.42f, 0 },
+        { 0, 34.45f, 0 }, { 0, 34.6f, 1 }, { 0, -34.45f, 1 },
+    };
+    int result = 0;
+    for (size_t i = 0; i < sizeof(points) / sizeof(*points); ++i) {
+        subject.x1C = (Vec3) { 3 + points[i].x, -4 + points[i].y, 0 };
+        msl_camera_publish_match_visibility(match->fighters, 1, false, &events);
+        if (fp->x221F_b0 != points[i].outside) {
+            fprintf(stderr, "camera visibility failed at point %zu\n", i);
+            result = 1;
+        }
+    }
+    *camera = saved;
+    *fp = fighter;
+    return result;
+}
 
 static int check_absent_observation(MslCoreMatch* match)
 {
@@ -166,6 +207,7 @@ int main(int argc, char** argv)
     msl_core_bind_match(&match);
     msl_core_bind_match_rules(&match.rules);
 
+    if (msl_test_visibility(&match)) return 1;
     if (check_ledge_grabs(&match)) {
         fprintf(stderr, "ledge grabs did not follow the source player\n");
         return 1;

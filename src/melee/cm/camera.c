@@ -1312,7 +1312,7 @@ void Camera_8002B3D4(void* arg0)
     cm_80452C68.transform.target_fov = MSL_CAMERA_STAGE_FOV;
     total_dist = cm_80452C68.transform.target_fov - cm_80452C68.transform.fov;
     cm_80452C68.transform.fov += total_dist * cm_803BCCA0.x44;
-    Camera_80029BC4(&bounds, &cm_80452C68.transform);
+
     if (!((Camera_80030AF8() != 0) &&
           ((p1_fgp = Ground_801C57A4(), p1_fgp != NULL)) &&
           (ftLib_80086644(p1_fgp, &fighter_pos),
@@ -1330,7 +1330,7 @@ void Camera_8002B3D4(void* arg0)
         temp_f31 = cm_80452C68.transform_copy.target_fov -
                    cm_80452C68.transform_copy.fov;
         cm_80452C68.transform_copy.fov += temp_f31 * cm_803BCCA0.x44;
-        Camera_80029BC4(&sp2C, &cm_80452C68.transform_copy);
+
         if (!((Camera_80030AF8() != 0) &&
               ((p1_fgp = Ground_801C57A4(), p1_fgp != NULL)) &&
               (ftLib_80086644(p1_fgp, &fighter_pos),
@@ -1375,7 +1375,20 @@ void Camera_8002B3D4(void* arg0)
                         Stage_GetCamTrackSmooth());
     }
     Camera_8002A28C(&bounds);
-    Camera_8002A0C0(&bounds, &cm_80452C68.transform);
+    // In the gameplay camera the depth computed by 80029BC4 feeds
+    // only this quake translation. The copy never consumes that field.
+    // At zero displacement the viewport scale and the interpolated
+    // factors (1 to 0.6) are positive. Preserve signed input zero.
+    if (cm_80452C68.xA4 == 0.0f && cm_80452C68.xA8 == 0.0f &&
+        cm_80452C68.transform.fov > 1.0f &&
+        cm_80452C68.transform.fov < 90.0f) {
+        Camera_80030DE4(cm_80452C68.xA4 * cm_80452C68.xAC * cm_80452C68.x2BC,
+                        cm_80452C68.xA8 * cm_80452C68.xAC * cm_80452C68.x2BC);
+        cm_80452C68.xA4 = cm_80452C68.xA8 = 0.0f;
+    } else {
+        Camera_80029BC4(&bounds, &cm_80452C68.transform);
+        Camera_8002A0C0(&bounds, &cm_80452C68.transform);
+    }
 
 #ifndef MSL_CORE_HOSTED
     // Camera_80030E10's sole linked consumer is the result-screen bonus
