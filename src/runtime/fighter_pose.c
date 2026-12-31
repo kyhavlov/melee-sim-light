@@ -913,6 +913,118 @@ static void setup_euler_matrix(HSD_JObj* joint, const float sin_xyz[3],
     joint->flags &= ~JOBJ_MTX_DIRTY;
 }
 
+#if defined(MSL_NATIVE_POSE) && defined(__AVX512VL__)
+// One local matrix per 128-bit lane. These four Euler transforms do not
+// depend on each other. World matrices still follow the exact parent order.
+static inline __m512 msl_pack_xyz(const Vec3* a, const Vec3* b, const Vec3* c,
+                                  const Vec3* d)
+{
+    __m512 v = _mm512_castps128_ps512(_mm_maskz_loadu_ps(7, a));
+    v = _mm512_insertf32x4(v, _mm_maskz_loadu_ps(7, b), 1);
+    v = _mm512_insertf32x4(v, _mm_maskz_loadu_ps(7, c), 2);
+    return _mm512_insertf32x4(v, _mm_maskz_loadu_ps(7, d), 3);
+}
+
+static inline __m512 msl_pose_concat(__m512 parent, __m128 x, __m128 y,
+                                    __m128 z)
+{
+    // PSMTXConcat rounds the X product, then fuses Y and Z. Translation
+    // is the last multiply-add in column three only.
+    __m512 m = _mm512_mul_ps(_mm512_permute_ps(parent, 0x00),
+                             _mm512_broadcast_f32x4(x));
+    m = _mm512_fmadd_ps(_mm512_permute_ps(parent, 0x55),
+                        _mm512_broadcast_f32x4(y), m);
+    m = _mm512_fmadd_ps(_mm512_permute_ps(parent, 0xaa),
+                        _mm512_broadcast_f32x4(z), m);
+    return _mm512_mask3_fmadd_ps(_mm512_set1_ps(1.0f), parent, m, 0x888);
+}
+
+static inline bool msl_direct_euler(const HSD_JObj* j, uint16_t slot)
+{
+    return slot != UINT16_MAX && (j->flags & JOBJ_CLASSICAL_SCALE) &&
+           !j->scl && !j->parent->scl;
+}
+
+static unsigned msl_pose_euler_groups(HSD_JObj* const* joints,
+                                      const uint16_t* slots, const float* sine,
+                                      const float* cosine, unsigned count)
+{
+    HSD_JObj* last = NULL;
+    __m512 world = _mm512_setzero_ps();
+    unsigned i;
+
+    for (i = 0; i + 4 <= count; i += 4) {
+        HSD_JObj* a = joints[i];
+        HSD_JObj* b = joints[i + 1];
+        HSD_JObj* c = joints[i + 2];
+        HSD_JObj* d = joints[i + 3];
+        if (!msl_direct_euler(a, slots[i]) ||
+            !msl_direct_euler(b, slots[i + 1]) ||
+            !msl_direct_euler(c, slots[i + 2]) ||
+            !msl_direct_euler(d, slots[i + 3]))
+            break;
+
+        // Consecutive direct slots contain twelve floats without padding.
+        unsigned start = slots[i] * 3;
+        const __m512i xyz = _mm512_setr_epi32(
+            0, 1, 2, 0, 3, 4, 5, 0, 6, 7, 8, 0, 9, 10, 11, 0);
+        __m512 s = _mm512_permutexvar_ps(
+            xyz, _mm512_maskz_loadu_ps(0xfff, sine + start));
+        __m512 r = _mm512_permutexvar_ps(
+            xyz, _mm512_maskz_loadu_ps(0xfff, cosine + start));
+        __m512 t = msl_pack_xyz(&a->translate, &b->translate, &c->translate,
+                                &d->translate);
+        __m512 scale = msl_pack_xyz(&a->scale, &b->scale, &c->scale, &d->scale);
+
+        // HSD_MtxSRT: first two rows rotate (cy, sx*sy, cx*sy) and
+        // (0, cx, -sx) about Z. X scale is applied before this rotation,
+        // Y and Z scale after it. Row two scales before multiplying by cy.
+#define MSL_SINCOS_LANES(x, y, z)                                            \
+    _mm512_permutex2var_ps(s, _mm512_setr_epi32(                             \
+        x, y, z, 0, 4+x, 4+y, 4+z, 0, 8+x, 8+y, 8+z, 0, 12+x, 12+y, 12+z, 0), r)
+        __m512 v = MSL_SINCOS_LANES(17, 0, 16);
+        __m512 u = MSL_SINCOS_LANES(0, 16, 0);
+        __m512 z = MSL_SINCOS_LANES(1, 0, 16);
+#undef MSL_SINCOS_LANES
+        __m512 sz = _mm512_permute_ps(s, 0xaa);
+        __m512 cz = _mm512_permute_ps(r, 0xaa);
+        __m512 neg_zero = _mm512_set1_ps(-0.0f);
+        v = _mm512_mask_mul_ps(v, 0x6666, v, _mm512_permute_ps(s, 0x55));
+        u = _mm512_mask_sub_ps(u, 0x4444, neg_zero, u);
+        __m512 x = _mm512_fmsub_ps(v, cz, _mm512_mul_ps(sz, u));
+        __m512 y = _mm512_fmadd_ps(v, sz, _mm512_mul_ps(cz, u));
+        __m512 scaled = _mm512_mul_ps(v, scale);
+        x = _mm512_mask_mul_ps(_mm512_mul_ps(x, scale), 0x1111, scaled, cz);
+        y = _mm512_mask_mul_ps(_mm512_mul_ps(y, scale), 0x1111, scaled, sz);
+        z = _mm512_mul_ps(_mm512_mask_sub_ps(z, 0x1111, neg_zero, z), scale);
+        z = _mm512_mask_mul_ps(z, 0x6666, z, _mm512_permute_ps(r, 0x55));
+        x = _mm512_mask_mov_ps(x, 0x8888, _mm512_permute_ps(t, 0x00));
+        y = _mm512_mask_mov_ps(y, 0x8888, _mm512_permute_ps(t, 0x55));
+        z = _mm512_mask_mov_ps(z, 0x8888, _mm512_permute_ps(t, 0xaa));
+
+        // The common case is a chain. Keep its latest matrix in a register
+        // across group boundaries, loading the parent only at a branch.
+#define MSL_APPLY_JOINT(j, k)                                                \
+        do {                                                                 \
+            if ((j)->parent != last)                                         \
+                world = _mm512_maskz_loadu_ps(0xfff, (j)->parent->mtx);      \
+            world = msl_pose_concat(world, _mm512_extractf32x4_ps(x, k),     \
+                                    _mm512_extractf32x4_ps(y, k),            \
+                                    _mm512_extractf32x4_ps(z, k));           \
+            _mm512_mask_storeu_ps((j)->mtx, 0xfff, world);                   \
+            (j)->flags &= ~JOBJ_MTX_DIRTY;                                   \
+            last = (j);                                                      \
+        } while (0)
+        MSL_APPLY_JOINT(a, 0);
+        MSL_APPLY_JOINT(b, 1);
+        MSL_APPLY_JOINT(c, 2);
+        MSL_APPLY_JOINT(d, 3);
+#undef MSL_APPLY_JOINT
+    }
+    return i;
+}
+#endif
+
 void msl_fighter_pose_transform_origins(HSD_JObj* const joints[6],
                                         Vec3 world[6])
 {
@@ -969,7 +1081,14 @@ void msl_fighter_pose_transform_origins(HSD_JObj* const joints[6],
         }
     }
     msl_sincosf_many(angles, sin_values, cos_values, direct_count * 3);
-    for (i = 0; i < dirty_count; ++i) {
+    i = 0;
+#if defined(MSL_NATIVE_POSE) && defined(__AVX512VL__)
+    while (i < dirty_count && trig_slot[i] == UINT16_MAX)
+        HSD_JObjSetupMatrixSub(dirty[i++]);
+    i += msl_pose_euler_groups(dirty + i, trig_slot + i, sin_values,
+                               cos_values, dirty_count - i);
+#endif
+    for (; i < dirty_count; ++i) {
         uint16_t slot = trig_slot[i];
         if (slot == UINT16_MAX) {
             HSD_JObjSetupMatrixSub(dirty[i]);

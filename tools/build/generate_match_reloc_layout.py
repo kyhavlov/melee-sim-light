@@ -116,6 +116,7 @@ def main() -> None:
     lines = [
         "/* Generated from canonical C declarations; do not edit. */",
         '#include "runtime/relocation.h"',
+        '#include "runtime/scalar.h"',
         "",
     ]
     layouts: list[tuple[str, int, list[int]]] = []
@@ -123,6 +124,11 @@ def main() -> None:
         die = dwarf.named(name)
         offsets = sorted(pointer_offsets(dwarf, die))
         size = byte_size(dwarf, die)
+        if ident == "MATCH":
+            # The layout probe and gameplay can have different target ISA flags.
+            lines.append(
+                f'_Static_assert(sizeof(MslCoreMatch) == {size}, "match relocation layout mismatch");'
+            )
         layouts.append((ident, size, offsets))
         values = ", ".join(str(value) for value in offsets) or "0"
         lines.append(f"static const uint32_t offsets_{ident}[] = {{ {values} }};")

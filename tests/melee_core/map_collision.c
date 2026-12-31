@@ -10,6 +10,15 @@
 #include <math.h>
 #include <stdio.h>
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+static int msl_floor_visits;
+static bool msl_visit_floor(Fighter_GObj* gobj, int line)
+{
+    ++msl_floor_visits;
+    return true;
+}
+#endif
+
 int main(int argc, char** argv)
 {
     static MslSmokeContext context;
@@ -84,6 +93,36 @@ int main(int argc, char** argv)
                line_id, contact.x, contact.y, normal.x, normal.y);
     }
 #ifdef MSL_CORE_NATIVE
+#ifdef __AVX2__
+    {
+        // A miss must still invoke the platform filter. Moving the floor
+        // into the same sweep must immediately retire the static bounds.
+        CollLine* floor = &mpGetGroundCollLine()[line_id];
+        CollVtx* vertices = mpGetGroundCollVtx();
+        Vec2 a = vertices[floor->x0->v0_idx].pos;
+        Vec2 b = vertices[floor->x0->v1_idx].pos;
+        mpBoundingCheck(-10.f, -10.f, 10.f, 20.f);
+        mpLib_LineBroadphase(-1, 5, 1, 6, CollLine_LeftWall, -1, -1);
+        if (context.match.source.mp_lib.bounds.state != MSL_MAP_INDEXED ||
+            msl_mp_floor_candidates(0, 11, 0, 9) ||
+            !msl_mp_floor_candidates(0, 1, 0, -1) ||
+            mpCheckFloor(0, 11, 0, 9, 0, NULL, NULL, NULL, NULL, -1, -1, -1,
+                         msl_visit_floor, NULL) || !msl_floor_visits)
+        {
+            fprintf(stderr, "stationary floor query failed\n");
+            return 1;
+        }
+        mpLineSetPos(line_id, a.x, 10, b.x, 10);
+        if (!mpCheckFloor(0, 11, 0, 9, 0, NULL, NULL, NULL, NULL, -1, -1, -1,
+                          NULL, NULL))
+        {
+            fprintf(stderr, "moved floor was incorrectly rejected\n");
+            return 1;
+        }
+        mpLineSetPos(line_id, a.x, a.y, b.x, b.y);
+        mpUncheckBounding();
+    }
+#endif
     // A bound collision transform need not move. Its stationary walls can
     // reject a distant ECB; moving and degenerate walls must remain admitted.
     {

@@ -4121,6 +4121,60 @@ bool mpColl_8004AB80(CollData* coll)
     return true;
 }
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+// The first wall sweep has already missed. If only the current horizontal
+// floor is reachable, projection is the only effect of the grounded pass.
+// Keep the original projection and the same rounded retry height.
+static bool msl_walk_surface(CollData* c)
+{
+    MslMpLibState* mp = &msl_core_source_match_state()->mp_lib;
+    const MslMapIndex* index = &mp->bounds;
+    int id = c->floor.index;
+    unsigned k = (unsigned) id - (unsigned) index->first;
+    if (index->state != MSL_MAP_INDEXED || k >= MSL_MAP_FLOORS ||
+        index->low[k] != index->high[k])
+        return false;
+    float x = c->cur_pos.x, y = c->cur_pos.y;
+    Vec3 bottom = { x + c->ecb.bottom.x, y + c->ecb.bottom.y, 0.f };
+    if (!(bottom.x > index->left[k] && bottom.x < index->right[k]) ||
+        !mpLib_80054ED8(id) || mpLineGetKind(id) != CollLine_Floor)
+        return false;
+    float dy;
+    u32 flags;
+    Vec3 normal;
+    if (mpLib_8004DD90_Floor(id, &bottom, &dy, &flags, &normal) != id)
+        return false;
+    float fy = y + dy;
+    float min_y = MSL_MAP_WALL_SPLIT + 1.f;
+    float wall = index->gap - 0.1f;
+    float ceiling = index->ceiling + 2.1f;
+    if (!(c->prev_pos.y + c->prev_ecb.top.y > ceiling &&
+          y + c->ecb.top.y > ceiling && fy + c->ecb.top.y > ceiling &&
+          ABS(bottom.x) < wall && ABS(x + c->ecb.left.x) < wall &&
+          ABS(x + c->ecb.right.x) < wall && fy + c->ecb.bottom.y > min_y &&
+          fy + c->ecb.left.y > min_y && fy + c->ecb.right.y > min_y))
+        return false;
+    // mpColl_8004A908_Floor tries both the previous bottom and the
+    // previous midpoint against the projected bottom, ignoring this ID.
+    float mid = MSL_MP_FMADDS(
+        0.5f, c->prev_ecb.top.y + c->prev_ecb.bottom.y, c->prev_pos.y);
+    float px = c->prev_pos.x + c->prev_ecb.bottom.x;
+    float py = c->prev_pos.y + c->prev_ecb.bottom.y;
+    float ey = fy + c->ecb.bottom.y;
+    float low = mid < py ? mid : py;
+    float high = mid > py ? mid : py;
+    if (msl_mp_floor_candidates(px, low < ey ? low : ey, bottom.x,
+                                high > ey ? high : ey) & ~(1u << k))
+        return false;
+
+    c->cur_pos.y = fy;
+    c->floor.flags = flags;
+    c->floor.normal = normal;
+    c->env_flags |= Collide_FloorPush;
+    return true;
+}
+#endif
+
 bool mpColl_8004ACE4(CollData* coll, int flags)
 {
     bool touching_floor; // r29
@@ -4147,6 +4201,10 @@ bool mpColl_8004ACE4(CollData* coll, int flags)
         if (!check_walls) {
             mpColl_804D648C = 0;
             mpColl_804D6488 = 0;
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+            if (!left_right && !touching_floor && msl_walk_surface(coll))
+                return true;
+#endif
         }
         check_wall_again = check_walls && mpColl_80049778_LeftWall(coll);
         if (check_wall_again) {

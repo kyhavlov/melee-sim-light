@@ -104,6 +104,26 @@ typedef struct MslMpCollState {
     u32 candidate_flags;
 } MslMpCollState;
 
+#ifdef MSL_CORE_NATIVE
+// A derived broad phase over the lines on the joint list. Indexed by source
+// floor ID minus first. Inclusive masks may admit extra lines, never drop one.
+enum {
+    MSL_MAP_FLOORS = 8,
+    MSL_MAP_UNCHECKED = 0,
+    MSL_MAP_INDEXED = 1,
+    MSL_MAP_SCAN = -1,
+    // Split the wall set into deep walls and a strip with a central gap.
+    // Changing the split only changes which sweeps have to use the scan.
+    MSL_MAP_WALL_SPLIT = -10,
+};
+typedef struct MslMapIndex {
+    int state, first;
+    float ceiling, gap;
+    float left[MSL_MAP_FLOORS], right[MSL_MAP_FLOORS];
+    float low[MSL_MAP_FLOORS], high[MSL_MAP_FLOORS];
+} MslMapIndex;
+#endif
+
 typedef struct MslMpLibState {
     /* refs/melee/src/melee/mp/mpisland.c:mpIsland_80458E88 */
     struct mpIsland_80458E88_t island_root;
@@ -122,6 +142,9 @@ typedef struct MslMpLibState {
     s32 debug_printed;
     s32 debug_values[5];
     Vec3 draw_vertices[0x80];
+#ifdef MSL_CORE_NATIVE
+    MslMapIndex bounds;
+#endif
 } MslMpLibState;
 
 typedef struct MslFtCollState {

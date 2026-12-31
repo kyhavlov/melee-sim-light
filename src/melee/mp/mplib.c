@@ -848,6 +848,10 @@ MapCollData* mpLib_8004D164(void)
 
 CollVtx* mpGetGroundCollVtx(void)
 {
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    // This getter exposes writable vertices to the island builder.
+    MSL_MP_LIB.bounds.state = MSL_MAP_UNCHECKED;
+#endif
     return groundCollVtx;
 }
 
@@ -1098,6 +1102,9 @@ void mpLibLoad(MapCollData* coll_data)
         }
         i++;
     }
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    MSL_MP_LIB.bounds.state = MSL_MAP_UNCHECKED;
+#endif
     mpLib_804D64B4 = coll_data;
     if (coll_data != NULL) {
         mpIsland_8005A728();
@@ -1800,6 +1807,109 @@ void mpLib_8004ED5C(int line_id, float* x0_out, float* y0_out, float* x1_out,
     *y1_out = y1_f3;
 }
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+#include <immintrin.h>
+#include <limits.h>
+
+// Compile the stationary part of a stage into a single broad-phase query.
+// Include every listed line, even when hidden, disabled or skipped. This
+// keeps joint flags, line flags and the per-call filters out of the key.
+// Fall back on moving and short lines: mpRemap2d can move the sweep then.
+static bool msl_stationary(CollVtx* a, CollVtx* b)
+{
+    double dx = b->x10 - a->x10, dy = b->x14 - a->x14;
+    double length2 = dx * dx + dy * dy;
+    return a->x10 == a->pos.x && a->x14 == a->pos.y &&
+           b->x10 == b->pos.x && b->x14 == b->pos.y &&
+           isfinite(length2) && length2 > 1.0;
+}
+
+static void msl_index_map(MslMpLibState* mp)
+{
+    MslMapIndex* index = &mp->bounds;
+    CollJoint* joint;
+    int first = INT_MAX, last = 0;
+
+    index->state = MSL_MAP_SCAN;
+    for (joint = mp->joint_list_start; joint; joint = joint->next) {
+        MapJoint* map = joint->inner;
+        if (map->dynamic_count)
+            return;
+        if (map->floor_count) {
+            if (first > map->floor_start)
+                first = map->floor_start;
+            if (last < map->floor_start + map->floor_count)
+                last = map->floor_start + map->floor_count;
+        }
+    }
+    if (first < 0 || first >= last || last - first > MSL_MAP_FLOORS)
+        return;
+    index->first = first;
+    index->gap = F32_MAX;
+    index->ceiling = -F32_MAX;
+    for (int k = 0; k < MSL_MAP_FLOORS; k++) {
+        index->left[k] = index->low[k] = F32_MAX;
+        index->right[k] = index->high[k] = -F32_MAX;
+    }
+    for (joint = mp->joint_list_start; joint; joint = joint->next) {
+        MapJoint* map = joint->inner;
+        int start[] = { map->floor_start, map->ceiling_start,
+                        map->left_wall_start, map->right_wall_start };
+        int count[] = { map->floor_count, map->ceiling_count,
+                        map->left_wall_count, map->right_wall_count };
+        for (int type = 0; type < 4; type++) {
+            for (int i = start[type]; i < start[type] + count[type]; i++) {
+                MapLine* line = mp->lines[i].x0;
+                CollVtx* a = mp->vertices + line->v0_idx;
+                CollVtx* b = mp->vertices + line->v1_idx;
+                if (!msl_stationary(a, b))
+                    return;
+                float top = a->pos.y > b->pos.y ? a->pos.y : b->pos.y;
+                if (type == 0) {
+                    int k = i - first;
+                    if (!(a->pos.x < b->pos.x))
+                        return;
+                    index->left[k] = a->pos.x;
+                    index->right[k] = b->pos.x;
+                    index->low[k] = a->pos.y < b->pos.y ? a->pos.y : b->pos.y;
+                    index->high[k] = top;
+                } else if (type == 1) {
+                    if (top > index->ceiling)
+                        index->ceiling = top;
+                } else if (top >= MSL_MAP_WALL_SPLIT) {
+                    if (a->pos.x * b->pos.x <= 0.f)
+                        return;
+                    if (ABS(a->pos.x) < index->gap)
+                        index->gap = ABS(a->pos.x);
+                    if (ABS(b->pos.x) < index->gap)
+                        index->gap = ABS(b->pos.x);
+                }
+            }
+        }
+    }
+    index->state = MSL_MAP_INDEXED;
+}
+
+// mpLib_8004ED5C extends each connected endpoint by one unit. The second
+// extension uses the first extended endpoint with the original length.
+// For lengths > 1 both extensions are < 2.1, including contact tolerance.
+unsigned msl_mp_floor_candidates(float ax, float ay, float bx, float by)
+{
+    MslMapIndex* index = &MSL_MP_LIB.bounds;
+    __m256 x0 = _mm256_set1_ps((ax < bx ? ax : bx) - 2.1f);
+    __m256 x1 = _mm256_set1_ps((ax > bx ? ax : bx) + 2.1f);
+    __m256 y0 = _mm256_set1_ps((ay < by ? ay : by) - 2.1f);
+    __m256 y1 = _mm256_set1_ps((ay > by ? ay : by) + 2.1f);
+    __m256 skip = _mm256_or_ps(
+        _mm256_cmp_ps(x1, _mm256_loadu_ps(index->left), _CMP_LT_OQ),
+        _mm256_cmp_ps(x0, _mm256_loadu_ps(index->right), _CMP_GT_OQ));
+    skip = _mm256_or_ps(skip, _mm256_or_ps(
+        _mm256_cmp_ps(y1, _mm256_loadu_ps(index->low), _CMP_LT_OQ),
+        _mm256_cmp_ps(y0, _mm256_loadu_ps(index->high), _CMP_GT_OQ)));
+    return 255 ^ _mm256_movemask_ps(skip);
+}
+#endif
+
 bool mpCheckFloor(float ax, float ay, float bx, float by, float y_offset,
                   Vec3* vec_out, int* line_id_out, u32* flags_out,
                   Vec3* normal_out, int line_id_skip, int joint_id_skip,
@@ -1820,6 +1930,16 @@ bool mpCheckFloor(float ax, float ay, float bx, float by, float y_offset,
         mpBoundingCheck2(ax, ay, bx, by);
     }
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    if (cb == NULL && y_offset == 0.f &&
+        MSL_MP_LIB.bounds.state == MSL_MAP_INDEXED &&
+        !msl_mp_floor_candidates(ax, ay, bx, by))
+    {
+        if (!already_checked)
+            mpUncheckBounding();
+        return false;
+    }
+#endif
     for (joint = jointListStart; joint != NULL; joint = joint->next) {
         CollLine* line_r26;
         int var_r25;
@@ -1967,6 +2087,16 @@ bool mpCheckFloorRemap(float ax, float ay, float bx, float by, float y_offset,
         mpBoundingCheck2(ax, ay, bx, by);
     }
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    if (cb == NULL && y_offset == 0.f &&
+        MSL_MP_LIB.bounds.state == MSL_MAP_INDEXED &&
+        !msl_mp_floor_candidates(ax, ay, bx, by))
+    {
+        if (!already_checked)
+            mpUncheckBounding();
+        return false;
+    }
+#endif
     for (joint = jointListStart; joint != NULL; joint = joint->next) {
         CollLine* line;
         int count;
@@ -5077,6 +5207,9 @@ void mpLib_80055E9C(int joint_id)
         return;
     }
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    MSL_MP_LIB.bounds.state = MSL_MAP_UNCHECKED;
+#endif
     joint->xE = true;
     var_r25 = 0;
     HSD_JObjSetupMatrix(jobj);
@@ -5274,6 +5407,9 @@ void mpVtxGetPos(int vtx_id, float* x_out, float* y_out)
 void mpVtxSetPos(int vtx_id, float x, float y)
 {
     CollVtx* vtx = &groundCollVtx[vtx_id];
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    MSL_MP_LIB.bounds.state = MSL_MAP_UNCHECKED;
+#endif
     vtx->pos.x = x;
     vtx->pos.y = y;
 }
@@ -5290,6 +5426,9 @@ void mpLib_80056758(int line_id, float x0, float y0, float x1, float y1)
     CollLine* line = &groundCollLine[line_id];
 
     CollVtx* vtx = &groundCollVtx[line->x0->v0_idx];
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    MSL_MP_LIB.bounds.state = MSL_MAP_UNCHECKED;
+#endif
     vtx->pos.x = vtx->x0 + x0;
     vtx->pos.y = vtx->x4 + y0;
 
@@ -5589,6 +5728,9 @@ void mpJointListAdd(int joint_id)
         return;
     }
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    MSL_MP_LIB.bounds.state = MSL_MAP_UNCHECKED;
+#endif
     joint->flags |= CollJoint_Enabled;
     if (jointListStart == NULL) {
         jointListStart = joint;
@@ -5683,6 +5825,9 @@ void mpLib_80057BC0(int joint_id)
         return;
     }
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+    MSL_MP_LIB.bounds.state = MSL_MAP_UNCHECKED;
+#endif
     joint->flags &= ~CollJoint_Enabled;
     mpJointListUnlink(joint);
 
@@ -6184,6 +6329,16 @@ bool mpLib_LineBroadphase(float left, float bottom, float right, float top,
     CollJoint* joints = groundCollJoint;
     CollJoint* joint;
 
+#ifdef __AVX2__
+    MslMapIndex* index = &MSL_MP_LIB.bounds;
+    if (didCheckBounding && index->state == MSL_MAP_UNCHECKED)
+        msl_index_map(&MSL_MP_LIB);
+    if (didCheckBounding && index->state == MSL_MAP_INDEXED &&
+        (kind == CollLine_Ceiling ? bottom > index->ceiling :
+         bottom > MSL_MAP_WALL_SPLIT && left > -index->gap &&
+             right < index->gap))
+        return false;
+#endif
     for (joint = jointListStart; joint != NULL; joint = joint->next) {
         MapJoint* map_joint;
         int joint_id = joint - joints;

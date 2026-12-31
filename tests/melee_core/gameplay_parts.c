@@ -6,6 +6,7 @@
 
 #include <baselib/aobj.h>
 #include <baselib/jobj.h>
+#include <baselib/mtx.h>
 #include <lb/lbanim.h>
 
 #include <inttypes.h>
@@ -113,6 +114,44 @@ static int msl_test_landings(MslFighterPose* pose)
     printf("gameplay-parts: %u landing joint samples, full and interrupted\n",
            tested);
     return tested ? 0 : -1;
+}
+#endif
+
+#ifdef MSL_NATIVE_POSE
+// Check every intermediate matrix, including siblings and the scalar tail.
+// Use the last constructed fighter after the animation tests are finished.
+static int msl_test_ecb_matrices(void)
+{
+    MslFighterPose* pose = &match.fighter_pose;
+    Fighter* fp = GET_FIGHTER(match.fighters[0]);
+    HSD_JObj** joints = fp->coll_data.ecb_source.x10C_joint;
+    Vec3 origins[6];
+    unsigned binding = 0;
+    while (binding < pose->ecb_count &&
+           pose->joints[pose->ecb[binding].origin].joint != joints[0])
+        ++binding;
+    if (binding == pose->ecb_count || pose->ecb[binding].joint_count < 9)
+        return -1;
+    uint16_t* ids = pose->ecb[binding].joints;
+    for (unsigned k = 1; k < pose->ecb[binding].joint_count; k++) {
+        HSD_JObj* j = pose->joints[ids[k] & 0x7fff].joint;
+        msl_rotation_owner(j)->rotate =
+            (Quaternion) { 0.17f * k, -0.25f * k, k % 2 ? -0.f : 1.25f, 0.f };
+        j->flags = (j->flags & ~JOBJ_USE_QUATERNION) | JOBJ_MTX_DIRTY;
+        j->scale = (Vec3) { 1.125f, 0.53f, 1.875f };
+    }
+    msl_fighter_pose_transform_origins(joints, origins);
+    for (unsigned k = 1; k < pose->ecb[binding].joint_count; k++) {
+        HSD_JObj* j = pose->joints[ids[k] & 0x7fff].joint;
+        Mtx expected;
+        HSD_MtxSRTConcat(expected, j->parent->mtx, &j->scale,
+                         (Vec3*) &j->rotate, &j->translate, j->parent->scl);
+        if (HSD_JObjMtxIsDirty(j) || memcmp(j->mtx, expected, sizeof(Mtx))) {
+            fprintf(stderr, "ECB transform mismatch at joint %u\n", k);
+            return -1;
+        }
+    }
+    return 0;
 }
 #endif
 
@@ -441,7 +480,8 @@ int main(int argc, char** argv)
             return 1;
         }
 #ifdef MSL_NATIVE_POSE
-        if (msl_test_landings(&match.fighter_pose) != 0)
+        if (msl_test_landings(&match.fighter_pose) != 0 ||
+            msl_test_ecb_matrices() != 0)
             return 1;
 #endif
         msl_core_match_destroy(&match);
