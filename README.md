@@ -21,21 +21,22 @@ Exact Slippi replay reproduction can also differ because of historical rounding
 differences, missing raw inputs, and uninitialized recorded bytes. These are
 replay limitations rather than missing gameplay mechanics.
 
-**Match-frames per second** on one AMD Ryzen 9 9950X3D core
-([benchmark details](agent_docs/performance/BASELINE.md))
+## Benchmarks
 
-| Build | Matches | 1 frame per call | 16 frames per call |
+On a single AMD Ryzen 9 9950X3D core, the simulator achieves up to **301,000 FPS**
+across parallel matches:
+
+| Build | Parallel matches | 1 frame per step | 16 frames per step |
 | --- | ---: | ---: | ---: |
-| Installed wheel | 256 | 190,558 | 283,343 |
-| Installed wheel | 512 | 176,801 | 261,012 |
-| Local build | 256 | 197,591 | 301,425 |
-| Local build | 512 | 183,280 | 276,303 |
+| Prebuilt wheel | 256 | 190,558 FPS | 283,343 FPS |
+| Prebuilt wheel | 512 | 176,801 FPS | 261,012 FPS |
+| Built from source | 256 | 197,591 FPS | 301,425 FPS |
+| Built from source | 512 | 183,280 FPS | 276,303 FPS |
 
-Both builds select optimizations automatically. On this host, `make python-library`
-also used the extracted game data for profile-guided optimization.
+When future inputs are known, `step_window(16)` advances every match by 16 frames
+in one call, improving throughput by roughly 50%.
 
-When inputs are known ahead of time, `step_window(16)` writes all 16 frames
-in one call. Both columns include observations and terminal flags.
+[Benchmark methodology and build details](agent_docs/performance/BASELINE.md)
 
 ## Quick Start
 
