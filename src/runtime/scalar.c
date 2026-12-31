@@ -1250,7 +1250,24 @@ static int match_construct(MslCoreMatch* match,
     // Stage_802251E8 keeps the external stage-list id separately from the
     // internal stage kind; grGroundParam is keyed by that external list id.
     Ground_801C28CC(&stage_info.xA0, spec->external_id);
-    stage_info.x178 = spec->source->callback5;
+    // Ground_801C5700 is the line damage query in ftCo_800C0B20.
+    // These stages install functions which unconditionally return NULL.
+    // Keep device hazards independent of the line callback.
+    // refs/melee/src/melee/gr/{grizumi,grpstadium,grstory,groldpupupu,
+    // grbattle,grlast}.c, StageData callback5
+    switch (spec->internal_id) {
+    case IZUMI:
+    case PSTADIUM:
+    case STORY:
+    case OLDPUPUPU:
+    case BATTLE:
+    case LAST:
+        stage_info.x178 = NULL;
+        break;
+    default:
+        stage_info.x178 = spec->source->callback5;
+        break;
+    }
     stage_info.x17C = spec->source->callback6;
 
     Ground_801C38D0(stage_info.param->x8, stage_info.param->x14,

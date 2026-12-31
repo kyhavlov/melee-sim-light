@@ -12,6 +12,7 @@
 #include "mp/mplib.h"
 
 #include <baselib/gobj.h>
+#include <baselib/mtx.h>
 #include <baselib/jobj.h>
 #include <MSL/math_ppc.h>
 #include <MSL/trigf.h>
@@ -73,17 +74,64 @@ static bool fn_8008998C(Fighter* fp, IKState* ik, Vec3* normal)
     return 1;
 }
 
+// lbBgFlash_80020E38 turns a freshly evaluated foot about Z by
+// atan2(-normal.x * (z / length), normal.y). A level floor adds signed
+// zero. A negative-zero Euler angle needs the original addition. The
+// setter also invalidates the children, even for an unchanged angle.
+static inline bool msl_level_support(HSD_JObj* foot, const Vec3* normal)
+{
+    u32 mask = JOBJ_USE_QUATERNION | JOBJ_CLASSICAL_SCALE | JOBJ_USER_DEF_MTX |
+               JOBJ_MTX_DIRTY | JOBJ_MTX_INDEP_SRT;
+    if (normal->x != 0 || !(normal->y > 0) ||
+        (foot->flags & mask) != JOBJ_CLASSICAL_SCALE || foot->robj)
+        return false;
+    float z = msl_rotation_owner(foot)->rotate.z;
+    // Require a finite axis whose squared length is normal in binary32.
+    float axis = fabsf_bitwise(foot->mtx[0][2]) +
+                 fabsf_bitwise(foot->mtx[1][2]) +
+                 fabsf_bitwise(foot->mtx[2][2]);
+    if (!(axis >= 0x1p-32f && axis < 0x1p32f) || !isfinite(z) ||
+        (z == 0 && signbit(z)))
+        return false;
+    if (foot->child) {
+        HSD_JObjSetMtxDirtySub(foot);
+        foot->flags &= ~JOBJ_MTX_DIRTY;
+    }
+    return true;
+}
+
+static inline void msl_place_foot(Fighter* fp, IKState* ik, float side)
+{
+    Vec3 normal;
+    bool fresh = HSD_JObjMtxIsDirty(ik->jobj2);
+    lb_8000B1CC(ik->jobj0, NULL, &ik->pos0);
+    lb_8000B1CC(ik->jobj1, NULL, &ik->pos1);
+    lb_8000B1CC(ik->jobj2, NULL, &ik->pos2);
+    lbVector_Diff(&ik->pos2, &ik->pos1, &ik->pos3);
+    lbVector_Normalize(&ik->pos3);
+    ik->pos3.x *= ik->len1;
+    ik->pos3.y *= ik->len1;
+    ik->pos3.z *= ik->len1;
+    lbVector_Add(&ik->pos3, &ik->pos1);
+    ik->pos4 = ik->pos3;
+    bool adjust = fn_8008998C(fp, ik, &normal);
+    if (!adjust && fresh && msl_level_support(ik->jobj2, &normal))
+        return;
+    Quaternion a = msl_rotation_owner(ik->jobj0)->rotate;
+    Quaternion b = msl_rotation_owner(ik->jobj1)->rotate;
+    Quaternion c = msl_rotation_owner(ik->jobj2)->rotate;
+    if (adjust)
+        lbBgFlash_80021410(ik);
+    lbBgFlash_80020E38(ik->jobj2, &normal, 0.34906584f, 0.34906584f, side);
+    msl_rotation_owner(ik->jobj0)->rotate = a;
+    msl_rotation_owner(ik->jobj1)->rotate = b;
+    msl_rotation_owner(ik->jobj2)->rotate = c;
+}
+
 void ft_80089B08(Fighter_GObj* gobj)
 {
     u8 _[8];
     IKState ik;
-    Vec3 spA4;
-    Quaternion rot_save0;
-    Quaternion rot_save1;
-    Quaternion rot_save2;
-    Quaternion rot_save3;
-    Quaternion rot_save4;
-    Quaternion rot_save5;
     Vec3 sp38;
     Vec3 sp2C;
     volatile f32 line_len_sqrt;
@@ -108,31 +156,7 @@ void ft_80089B08(Fighter_GObj* gobj)
                     fp->parts[((ftData_x58_t*) fp->ft_data->x58)->x10].joint;
                 ik.angle_max = M_PI_2_F;
                 ik.angle_limit = 1.2217305f;
-                lb_8000B1CC(ik.jobj0, NULL, &ik.pos0);
-                lb_8000B1CC(ik.jobj1, NULL, &ik.pos1);
-                lb_8000B1CC(ik.jobj2, NULL, &ik.pos2);
-                {
-                    f32 len;
-                    lbVector_Diff(&ik.pos2, &ik.pos1, &ik.pos3);
-                    len = ik.len1;
-                    lbVector_Normalize(&ik.pos3);
-                    ik.pos3.x *= len;
-                    ik.pos3.y *= len;
-                    ik.pos3.z *= len;
-                    lbVector_Add(&ik.pos3, &ik.pos1);
-                    ik.pos4 = ik.pos3;
-                }
-                rot_save0 = msl_rotation_owner(ik.jobj0)->rotate;
-                rot_save1 = msl_rotation_owner(ik.jobj1)->rotate;
-                rot_save2 = msl_rotation_owner(ik.jobj2)->rotate;
-                if (fn_8008998C(fp, &ik, &spA4) != 0) {
-                    lbBgFlash_80021410(&ik);
-                }
-                lbBgFlash_80020E38(ik.jobj2, &spA4, 0.34906584f, 0.34906584f,
-                                   -1.0f);
-                msl_rotation_owner(ik.jobj0)->rotate = rot_save0;
-                msl_rotation_owner(ik.jobj1)->rotate = rot_save1;
-                msl_rotation_owner(ik.jobj2)->rotate = rot_save2;
+                msl_place_foot(fp, &ik, -1.0f);
             }
             if (fp->x221C_u16_y & 1) {
                 ik.jobj0 =
@@ -143,31 +167,7 @@ void ft_80089B08(Fighter_GObj* gobj)
                     fp->parts[((ftData_x58_t*) fp->ft_data->x58)->x11].joint;
                 ik.angle_max = M_PI_2_F;
                 ik.angle_limit = 1.2217305f;
-                lb_8000B1CC(ik.jobj0, NULL, &ik.pos0);
-                lb_8000B1CC(ik.jobj1, NULL, &ik.pos1);
-                lb_8000B1CC(ik.jobj2, NULL, &ik.pos2);
-                {
-                    f32 len;
-                    lbVector_Diff(&ik.pos2, &ik.pos1, &ik.pos3);
-                    len = ik.len1;
-                    lbVector_Normalize(&ik.pos3);
-                    ik.pos3.x *= len;
-                    ik.pos3.y *= len;
-                    ik.pos3.z *= len;
-                    lbVector_Add(&ik.pos3, &ik.pos1);
-                    ik.pos4 = ik.pos3;
-                }
-                rot_save3 = msl_rotation_owner(ik.jobj0)->rotate;
-                rot_save4 = msl_rotation_owner(ik.jobj1)->rotate;
-                rot_save5 = msl_rotation_owner(ik.jobj2)->rotate;
-                if (fn_8008998C(fp, &ik, &spA4) != 0) {
-                    lbBgFlash_80021410(&ik);
-                }
-                lbBgFlash_80020E38(ik.jobj2, &spA4, 0.34906584f, 0.34906584f,
-                                   1.0f);
-                msl_rotation_owner(ik.jobj0)->rotate = rot_save3;
-                msl_rotation_owner(ik.jobj1)->rotate = rot_save4;
-                msl_rotation_owner(ik.jobj2)->rotate = rot_save5;
+                msl_place_foot(fp, &ik, 1.0f);
             }
         }
         if (fp->x221C_u16_y & 4) {
