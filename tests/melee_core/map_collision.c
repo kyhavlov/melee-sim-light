@@ -17,6 +17,41 @@ static bool msl_visit_floor(Fighter_GObj* gobj, int line)
     ++msl_floor_visits;
     return true;
 }
+
+static bool msl_test_moving_floors(MslMpLibState* mp)
+{
+    // Two active joints with a gap in line IDs, as on frozen Stadium.
+    // The second platform rose by ten units during this frame. A stationary
+    // cast halfway up its path can intersect after mpRemap2d.
+    MapJoint data[2] = { { .floor_count = 1 },
+                         { .floor_start = 15, .floor_count = 1 } };
+    CollJoint joints[2] = { { .inner = data, .next = joints + 1 },
+                            { .inner = data + 1 } };
+    CollLine lines[16] = { 0 };
+    CollVtx vertices[4] = {
+        { .pos = { -20, 0 }, .x10 = -20 },
+        { .pos = { -10, 0 }, .x10 = -10 },
+        { .pos = { 10, 10 }, .x10 = 10 },
+        { .pos = { 20, 10 }, .x10 = 20 },
+    };
+    lines[0].x0->v1_idx = 1;
+    lines[15].x0->v0_idx = 2;
+    lines[15].x0->v1_idx = 3;
+    MslMpLibState saved = *mp;
+    mp->joint_list_start = joints;
+    mp->vertices = vertices;
+    mp->lines = lines;
+    msl_index_map();
+    bool ok = mp->bounds.state == MSL_MAP_INDEXED &&
+              mp->bounds.floors[1] == 15 &&
+              msl_mp_floor_candidates(15, 5, 15, 5) == 2 &&
+              !msl_mp_floor_candidates(15, 30, 15, 29);
+    vertices[3].x10 = vertices[2].x10;
+    msl_index_map();
+    ok &= mp->bounds.state == MSL_MAP_SCAN;
+    *mp = saved;
+    return ok;
+}
 #endif
 
 int main(int argc, char** argv)
@@ -94,6 +129,10 @@ int main(int argc, char** argv)
     }
 #ifdef MSL_CORE_NATIVE
 #ifdef __AVX2__
+    if (!msl_test_moving_floors(&context.match.source.mp_lib)) {
+        fprintf(stderr, "moving floor broad phase failed\n");
+        return 1;
+    }
     {
         // A miss must still invoke the platform filter. Moving the floor
         // into the same sweep must immediately retire the static bounds.

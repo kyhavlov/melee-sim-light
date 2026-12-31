@@ -188,6 +188,7 @@
 /* 058614 */ void mpLib_80058614_Floor(void);
 #ifdef MSL_CORE_NATIVE
 #ifdef __AVX2__
+void msl_index_map(void);
 unsigned msl_mp_floor_candidates(float ax, float ay, float bx, float by);
 #endif
 bool mpLib_LineBroadphase(float left, float bottom, float right, float top,

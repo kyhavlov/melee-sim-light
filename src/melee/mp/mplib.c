@@ -1824,35 +1824,27 @@ static bool msl_stationary(CollVtx* a, CollVtx* b)
            isfinite(length2) && length2 > 1.0;
 }
 
-static void msl_index_map(MslMpLibState* mp)
+void msl_index_map(void)
 {
+    MslMpLibState* mp = &MSL_MP_LIB;
     MslMapIndex* index = &mp->bounds;
     CollJoint* joint;
-    int first = INT_MAX, last = 0;
+    int used = 0;
 
     index->state = MSL_MAP_SCAN;
-    for (joint = mp->joint_list_start; joint; joint = joint->next) {
-        MapJoint* map = joint->inner;
-        if (map->dynamic_count)
-            return;
-        if (map->floor_count) {
-            if (first > map->floor_start)
-                first = map->floor_start;
-            if (last < map->floor_start + map->floor_count)
-                last = map->floor_start + map->floor_count;
-        }
-    }
-    if (first < 0 || first >= last || last - first > MSL_MAP_FLOORS)
-        return;
-    index->first = first;
     index->gap = F32_MAX;
     index->ceiling = -F32_MAX;
     for (int k = 0; k < MSL_MAP_FLOORS; k++) {
+        index->floors[k] = INT_MAX;
         index->left[k] = index->low[k] = F32_MAX;
         index->right[k] = index->high[k] = -F32_MAX;
     }
     for (joint = mp->joint_list_start; joint; joint = joint->next) {
         MapJoint* map = joint->inner;
+        if (map->dynamic_count || map->floor_count < 0 ||
+            (map->floor_count && map->floor_start < 0) ||
+            used + map->floor_count > MSL_MAP_FLOORS)
+            return;
         int start[] = { map->floor_start, map->ceiling_start,
                         map->left_wall_start, map->right_wall_start };
         int count[] = { map->floor_count, map->ceiling_count,
@@ -1862,17 +1854,43 @@ static void msl_index_map(MslMpLibState* mp)
                 MapLine* line = mp->lines[i].x0;
                 CollVtx* a = mp->vertices + line->v0_idx;
                 CollVtx* b = mp->vertices + line->v1_idx;
-                if (!msl_stationary(a, b))
+                bool moving = !msl_stationary(a, b);
+                if (type != 0 && moving)
                     return;
                 float top = a->pos.y > b->pos.y ? a->pos.y : b->pos.y;
                 if (type == 0) {
-                    int k = i - first;
+                    int k = used++;
                     if (!(a->pos.x < b->pos.x))
                         return;
+                    index->floors[k] = i;
                     index->left[k] = a->pos.x;
                     index->right[k] = b->pos.x;
                     index->low[k] = a->pos.y < b->pos.y ? a->pos.y : b->pos.y;
                     index->high[k] = top;
+                    if (moving) {
+                        // mpRemap2d moves a cast start by a convex combination
+                        // of the two displacements. Admit the entire sweep
+                        // plus the largest absolute displacement on each axis.
+                        double dx = b->x10 - a->x10, dy = b->x14 - a->x14;
+                        if (!(dx * dx + dy * dy > 1. &&
+                              b->pos.x - a->pos.x > 1.f))
+                            return;
+                        float x0 = ABS(a->pos.x - a->x10);
+                        float x1 = ABS(b->pos.x - b->x10);
+                        float y0 = ABS(a->pos.y - a->x14);
+                        float y1 = ABS(b->pos.y - b->x14);
+                        // Keep subpixel rounding slack on each expanded
+                        // bound. Defer unbounded stage transitions to the
+                        // source scan, as for degenerate segments above.
+                        float ex = (x0 > x1 ? x0 : x1) + .01f;
+                        float ey = (y0 > y1 ? y0 : y1) + .01f;
+                        if (!(ex < 1000 && ey < 1000))
+                            return;
+                        index->left[k] -= ex;
+                        index->right[k] += ex;
+                        index->low[k] -= ey;
+                        index->high[k] += ey;
+                    }
                 } else if (type == 1) {
                     if (top > index->ceiling)
                         index->ceiling = top;
@@ -6332,7 +6350,7 @@ bool mpLib_LineBroadphase(float left, float bottom, float right, float top,
 #ifdef __AVX2__
     MslMapIndex* index = &MSL_MP_LIB.bounds;
     if (didCheckBounding && index->state == MSL_MAP_UNCHECKED)
-        msl_index_map(&MSL_MP_LIB);
+        msl_index_map();
     if (didCheckBounding && index->state == MSL_MAP_INDEXED &&
         (kind == CollLine_Ceiling ? bottom > index->ceiling :
          bottom > MSL_MAP_WALL_SPLIT && left > -index->gap &&

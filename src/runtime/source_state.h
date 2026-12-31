@@ -105,8 +105,9 @@ typedef struct MslMpCollState {
 } MslMpCollState;
 
 #ifdef MSL_CORE_NATIVE
-// A derived broad phase over the lines on the joint list. Indexed by source
-// floor ID minus first. Inclusive masks may admit extra lines, never drop one.
+// A derived broad phase over the lines on the joint list. Dense by active
+// floor, independent of gaps in the stage line IDs. Bounds must admit every
+// possible intersection, including remapped casts against moving platforms.
 enum {
     MSL_MAP_FLOORS = 8,
     MSL_MAP_UNCHECKED = 0,
@@ -117,7 +118,8 @@ enum {
     MSL_MAP_WALL_SPLIT = -10,
 };
 typedef struct MslMapIndex {
-    int state, first;
+    int state;
+    int floors[MSL_MAP_FLOORS];
     float ceiling, gap;
     float left[MSL_MAP_FLOORS], right[MSL_MAP_FLOORS];
     float low[MSL_MAP_FLOORS], high[MSL_MAP_FLOORS];

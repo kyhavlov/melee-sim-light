@@ -24,6 +24,7 @@
 #include <string.h>
 #if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
 #include <immintrin.h>
+#include "ftCommon/ftCo_FallSpecial.h"
 #endif
 #include <dolphin/os/OSError.h>
 #include <baselib/debug.h>
@@ -986,6 +987,10 @@ inline float max_inline(float a, float b)
     return (a > b) ? a : b;
 }
 
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+static inline bool msl_surface_pass(mpColl_Callback, CollData*, u32, bool*);
+#endif
+
 bool mpColl_80043754(mpColl_Callback cb, CollData* coll, u32 flags)
 {
     Vec3 vel;
@@ -1052,9 +1057,14 @@ bool mpColl_80043754(mpColl_Callback cb, CollData* coll, u32 flags)
         mpCollInterpolateECB(coll, 1.0F / (steps - step));
         coll->prev_pos = coll->cur_pos;
         lbVector_Add(&coll->cur_pos, &vel);
-        mpCollCheckBounding(coll, flags);
-        ret = (*cb)(coll, flags);
-        mpUncheckBounding();
+#if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
+        if (!msl_surface_pass(cb, coll, flags, &ret))
+#endif
+        {
+            mpCollCheckBounding(coll, flags);
+            ret = (*cb)(coll, flags);
+            mpUncheckBounding();
+        }
         step += 1;
         coll->x38 = mpColl_804D64AC;
     }
@@ -1824,7 +1834,7 @@ static inline __m128 msl_point_bounds(__m256 points)
 // Each lane is a point in world space. The full box and movement range
 // include the three points of either directional sweep. See
 // mpColl_WallBroadphase for the remap and short-edge rules.
-static inline bool msl_may_touch_wall(const CollData* coll)
+static inline bool msl_wall_bounds(const CollData* coll, float* ext)
 {
 #if defined(MSL_CORE_NATIVE) && defined(__AVX2__)
     __m256 prev, cur;
@@ -1847,7 +1857,7 @@ static inline bool msl_may_touch_wall(const CollData* coll)
         __m128 mask = _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff));
         __m128 dx = _mm_min_ps(_mm_and_ps(a, mask), _mm_and_ps(b, mask));
         if (_mm_movemask_ps(_mm_cmple_ps(dx, _mm_set1_ps(.011f))) & 5) {
-            return true;
+            return false;
         }
     }
 
@@ -1857,8 +1867,19 @@ static inline bool msl_may_touch_wall(const CollData* coll)
     __m128 inverse = msl_point_bounds(_mm256_sub_ps(prev, cur));
     __m128 offset = _mm_min_ps(inverse, _mm_setzero_ps());
     __m128 sweep = _mm_sub_ps(_mm_add_ps(box, offset), _mm_set1_ps(0.1f));
-    float ext[4];
     _mm_storeu_ps(ext, sweep);
+    return true;
+#else
+    return false;
+#endif
+}
+
+static inline bool msl_may_touch_wall(const CollData* coll)
+{
+#ifdef MSL_CORE_NATIVE
+    float ext[4];
+    if (!msl_wall_bounds(coll, ext))
+        return true;
     return mpLib_LineBroadphase(ext[0], ext[1], -ext[2], -ext[3],
                                 CollLine_LeftWall, coll->joint_id_skip,
                                 coll->joint_id_only) ||
@@ -4130,9 +4151,13 @@ static bool msl_walk_surface(CollData* c)
     MslMpLibState* mp = &msl_core_source_match_state()->mp_lib;
     const MslMapIndex* index = &mp->bounds;
     int id = c->floor.index;
-    unsigned k = (unsigned) id - (unsigned) index->first;
-    if (index->state != MSL_MAP_INDEXED || k >= MSL_MAP_FLOORS ||
-        index->low[k] != index->high[k])
+    if (index->state != MSL_MAP_INDEXED)
+        return false;
+    __m256i ids = _mm256_loadu_si256((const __m256i*) index->floors);
+    __m256i match = _mm256_cmpeq_epi32(_mm256_set1_epi32(id), ids);
+    unsigned mask = _mm256_movemask_ps(_mm256_castsi256_ps(match));
+    unsigned k = __builtin_ctz(mask | (1u << MSL_MAP_FLOORS));
+    if (k >= MSL_MAP_FLOORS || index->low[k] != index->high[k])
         return false;
     float x = c->cur_pos.x, y = c->cur_pos.y;
     Vec3 bottom = { x + c->ecb.bottom.x, y + c->ecb.bottom.y, 0.f };
@@ -4171,6 +4196,64 @@ static bool msl_walk_surface(CollData* c)
     c->floor.flags = flags;
     c->floor.normal = normal;
     c->env_flags |= Collide_FloorPush;
+    return true;
+}
+
+// Resolve one interpolated substep before changing any joint's TooFar flag.
+// The air and ground callbacks have identical wall candidate bookkeeping.
+// A hit, ledge, moving wall, or unknown platform callback needs the full pass.
+static inline bool msl_surface_pass(mpColl_Callback cb, CollData* c, u32 flags,
+                                    bool* result)
+{
+    bool ground = cb == (mpColl_Callback) mpColl_8004ACE4;
+    if (!ground && cb != mpColl_80046904)
+        return false;
+    // The filter is called for each floor before intersection. Only the
+    // ordinary stick/platform predicate has no side effects on a miss.
+    if (!ground && (flags & CollisionFlagAir_PlatformPassCallback) &&
+        mpColl_804D64A0 && mpColl_804D64A0 != ftCo_80096CC8)
+        return false;
+    MslMpLibState* mp = &msl_core_source_match_state()->mp_lib;
+    const MslMapIndex* map = &mp->bounds;
+    if (map->state == MSL_MAP_UNCHECKED)
+        msl_index_map();
+    if (map->state != MSL_MAP_INDEXED || mp->did_check_bounding)
+        return false;
+    float sweep[4];
+    if (!msl_wall_bounds(c, sweep) ||
+        !(sweep[1] > MSL_MAP_WALL_SPLIT &&
+          sweep[0] > -map->gap && -sweep[2] < map->gap))
+        return false;
+    if (ground) {
+        if (!msl_walk_surface(c))
+            return false;
+    } else {
+        float px = c->prev_pos.x, py = c->prev_pos.y;
+        float x = c->cur_pos.x, y = c->cur_pos.y;
+        if (!(py + c->prev_ecb.top.y - 2.f > map->ceiling &&
+              y + c->ecb.top.y - 2.f > map->ceiling))
+            return false;
+        if (msl_mp_floor_candidates(px + c->prev_ecb.bottom.x,
+                                    py + c->prev_ecb.bottom.y,
+                                    x + c->ecb.bottom.x,
+                                    y + c->ecb.bottom.y))
+            return false;
+        // Union of the snap rectangles in mpColl_80044164 and 800443C4.
+        if ((flags & CollisionFlagAir_CanGrabLedge) && y < py) {
+            float r = c->ledge_snap_height * 0.5F;
+            float lo = (y + c->ledge_snap_y) - r;
+            float hi = r + (py + c->ledge_snap_y);
+            float left = (x < px ? x : px) + c->ecb.left.x - c->ledge_snap_x;
+            float right = (x > px ? x : px) + c->ecb.right.x + c->ledge_snap_x;
+            if (!(c->ecb.left.x <= 0 && c->ecb.right.x >= 0 &&
+                  c->ledge_snap_x >= 0 && r >= 0) ||
+                msl_mp_floor_candidates(left, lo, right, hi))
+                return false;
+        }
+        c->env_flags &= ~(Collide_LeftWallMask | Collide_RightWallMask);
+    }
+    mpColl_804D648C = mpColl_804D6488 = 0;
+    *result = ground;
     return true;
 }
 #endif
