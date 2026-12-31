@@ -26,10 +26,10 @@ replay limitations rather than missing gameplay mechanics.
 
 | Build | Matches | 1 frame per call | 16 frames per call |
 | --- | ---: | ---: | ---: |
-| Installed wheel | 256 | 150,696 | 209,001 |
-| Installed wheel | 512 | 136,883 | 194,029 |
-| Local build | 256 | 154,386 | 220,727 |
-| Local build | 512 | 140,928 | 204,572 |
+| Installed wheel | 256 | 190,558 | 283,343 |
+| Installed wheel | 512 | 176,801 | 261,012 |
+| Local build | 256 | 197,591 | 301,425 |
+| Local build | 512 | 183,280 | 276,303 |
 
 Both builds select optimizations automatically. On this host, `make python-library`
 also used the extracted game data for profile-guided optimization.
@@ -112,7 +112,7 @@ Controller buffers start neutral. `reset_cursor()` rewinds the buffer without
 rewinding the matches.
 
 When inputs are known ahead of time, `step_window(16)` writes the same observations
-as 16 calls to `step()`, with about 40–50% higher throughput in the benchmarks above.
+as 16 calls to `step()`, with about 50% higher throughput in the benchmarks above.
 
 See [Python API operations](API.md#python-api) for configuration, reset, and save/restore calls.
 
