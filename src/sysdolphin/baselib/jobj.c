@@ -607,6 +607,13 @@ static inline void msl_hosted_step(HSD_AObj* a, HSD_JObj* j)
     for (HSD_FObj* f = a->fobj; f; f = f->next) {
         unsigned t = f->obj_type;
         float time = f->time + rate;
+        // FObjUpdateAnim delivers a key only while its launch bit is
+        // set. Between keys state 5 returns through state 4 to state 5.
+        if (HSD_FObjGetState(f) == 5 && !(f->flags & 0x80) &&
+            f->op_intrp == HSD_A_OP_KEY && time >= 0.f && time < f->fterm) {
+            f->time = time;
+            continue;
+        }
         if (HSD_FObjGetState(f) != 5 || !(time >= 0.f && time < f->fterm) ||
             t < HSD_A_J_ROTX || t == HSD_A_J_PATH || t > HSD_A_J_SCAZ ||
             (j->flags &

@@ -454,6 +454,11 @@ static void configure_headless_ground_schedule(
         if ((spec->runtime_animation_mask & map_bit) == 0) {
             msl_ground_use_headless_epoch_proc(gp->gobj);
         }
+#ifdef MSL_NATIVE_POSE
+        else {
+            msl_stage_link(gp->gobj);
+        }
+#endif
         msl_ground_remove_null_post_proc(gp->gobj);
     }
 }

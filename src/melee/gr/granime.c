@@ -1232,6 +1232,9 @@ void grAnime_801C8138(HSD_GObj* gobj, enum_t arg1, bool arg2)
         grAnime_801C752C(jobj, 1, 0x77A4, HSD_AObjSetFlags, 3, 0x20000000);
     }
     HSD_JObjAnimAll(jobj);
+#ifdef MSL_NATIVE_POSE
+    msl_stage_link(gobj);
+#endif
 }
 
 #ifdef MSL_CORE_HOSTED

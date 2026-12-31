@@ -1032,9 +1032,10 @@ HSD_GObj* Ground_801C1A20(HSD_Joint* arg0, s32 arg1)
 #ifdef MSL_NATIVE_POSE
 // grLast_8021B5C4 observes the clip clocks of the background holders.
 // Map 7 also reads joint positions. grStory_801E3418 spawns from its
-// parameter table, independently of the background animation. Retain
-// every collision ancestor and every non-transform track (including the
-// particle events which can consume gameplay RNG).
+// parameter table, independently of the background animation. Only in
+// these backdrop trees may an entire SRT/visibility clip be reduced to
+// its clock. Keep every collision ancestor, path, constraint and event
+// track. In particular, particles can consume gameplay RNG.
 static bool msl_stage_motion_live(HSD_JObj* j)
 {
     MslMpLibState* mp = &msl_core_source_match_state()->mp_lib;
@@ -1047,14 +1048,16 @@ static bool msl_stage_motion_live(HSD_JObj* j)
     }
     return false;
 }
-static void msl_stage_node(HSD_JObj* j, HSD_JObj** last)
+static void msl_stage_node(HSD_JObj* j, HSD_JObj** last, bool backdrop)
 {
     HSD_AObj* a = j->aobj;
+    if (j->flags & JOBJ_MSL_GAMEPLAY_COLD)
+        return;
     if (a || j->robj) {
-        bool required = j->robj || msl_stage_motion_live(j);
+        bool required = !backdrop || j->robj || msl_stage_motion_live(j);
         if (a && !required) {
             for (HSD_FObj* f = a->fobj; f; f = f->next)
-                if (f->obj_type > 10 || f->obj_type == HSD_A_J_PATH)
+                if (f->obj_type > HSD_A_J_BRANCH || f->obj_type == HSD_A_J_PATH)
                     required = true;
             if (!required) {
                 HSD_FObjRemoveAll(a->fobj);
@@ -1068,7 +1071,7 @@ static void msl_stage_node(HSD_JObj* j, HSD_JObj** last)
     }
     if (!(j->flags & JOBJ_INSTANCE))
         for (HSD_JObj* x = j->child; x; x = x->next)
-            msl_stage_node(x, last);
+            msl_stage_node(x, last, backdrop);
 }
 static void msl_stage_tick(HSD_GObj* g)
 {
@@ -1077,8 +1080,18 @@ static void msl_stage_tick(HSD_GObj* g)
     for (;;) {
         if (j->robj || (j->aobj && j->aobj->fobj))
             HSD_JObjAnim(j);
-        else if (j->aobj)
-            HSD_AObjInterpretAnim(j->aobj, j, JObjUpdateFunc);
+        else if (j->aobj) {
+            HSD_AObj* a = j->aobj;
+            if (!(a->flags & AOBJ_NO_ANIM)) {
+                float frame = a->curr_frame + a->framerate;
+                if (!(a->flags & AOBJ_FIRST_PLAY) && frame < a->end_frame) {
+                    a->curr_frame = frame;
+                    a->flags &= ~AOBJ_REWINDED;
+                    ++msl_core_aobj_context()->active_count;
+                } else
+                    HSD_AObjInterpretAnim(a, j, JObjUpdateFunc);
+            }
+        }
         if (!j->msl_stage_next)
             break;
         j = (HSD_JObj*)((uintptr_t)j + j->msl_stage_next);
@@ -1091,17 +1104,24 @@ void msl_stage_link(HSD_GObj* g)
     Ground* gp = GET_GROUND(g);
     int id = gp->map_id;
     int stage = stage_info.internal_stage_id;
-    if (!((stage == LAST && (id == 4 || id == 5 || id == 6 || id == 8)) ||
-          (stage == STORY && id == 3)))
+    bool backdrop =
+        (stage == LAST && (id == 4 || id == 5 || id == 6 || id == 8)) ||
+        (stage == STORY && id == 3);
+    if (!(backdrop || (stage == LAST && (id == 3 || id == 7)) ||
+          (stage == STORY && id == 2) ||
+          (stage == OLDPUPUPU && (id == 1 || id == 7)) ||
+          (stage == BATTLE && (id == 1 || id == 3)) ||
+          (stage == IZUMI && id == 4)))
         return;
     HSD_JObj* root = g->hsd_obj;
     HSD_JObj* last = root;
-    msl_stage_node(root, &last);
+    msl_stage_node(root, &last, backdrop);
     last->msl_stage_next = 0;
     for (HSD_GObjProc* p = g->proc; p; p = p->child)
         if (p->on_invoke == Ground_801C1CD0)
             p->on_invoke = msl_stage_tick;
 }
+
 
 #endif
 
@@ -1908,13 +1928,15 @@ bool Ground_801C2FE0(Ground_GObj* arg0)
 }
 
 #ifdef MSL_CORE_HOSTED
-// Retain both Ground_801C2FE0 epochs. Only the second map owns a joint,
-// with fixed vertices and line kinds. Keep the collision epoch and island
-// order from mpLib_80055E9C. The cached floor bounds remain valid.
+// Stadium updates an empty map before the fixed joint. Final Destination
+// only updates the joint itself. Keep the Ground_801C2FE0 epochs and
+// mpLib_80055E9C island reversal. The vertices, bounds and line kinds
+// were established by Ground_801C2ED0 and never change.
 void msl_ground_refresh_static_joint(int empty_map, int map_id, int joint_id)
 {
     MslMpLibState* map = &msl_core_source_match_state()->mp_lib;
-    Ground_804D6954 += Ground_804D6950[empty_map] == 0;
+    if (empty_map >= 0)
+        Ground_804D6954 += Ground_804D6950[empty_map] == 0;
     if (Ground_804D6950[map_id] == 0) {
         CollJoint* joint = &map->joints[joint_id];
         joint->xC = ++Ground_804D6954;

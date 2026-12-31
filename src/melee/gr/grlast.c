@@ -327,7 +327,13 @@ static void grLast_8021AAB0(Ground_GObj* gobj)
             }
         }
     }
+#ifdef MSL_CORE_HOSTED
+    // GrNLa map 3 has a single unanimated collision joint. The moving
+    // background layers above own separate trees and no collision lines.
+    msl_ground_refresh_static_joint(-1, 3, 0);
+#else
     Ground_801C2FE0(gobj);
+#endif
     lb_800115F4();
 }
 

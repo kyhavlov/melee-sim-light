@@ -275,6 +275,9 @@ static void msl_oldpupupu_particle_animation(Ground_GObj* gobj, int map_id,
         flags != NULL && flags[animation_id] != 0 ? AOBJ_LOOP : 0);
     HSD_JObjReqAnimAll(joint, 0.0F);
     HSD_JObjAnimAll(joint);
+#ifdef MSL_NATIVE_POSE
+    msl_stage_link(gobj);
+#endif
 }
 #else
 #define msl_oldpupupu_particle_animation grAnime_801C8138
