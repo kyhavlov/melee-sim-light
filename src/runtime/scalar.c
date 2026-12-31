@@ -34,7 +34,11 @@
 #include "pl/player.h"
 #include "pl/types.h"
 #include "platform/slippi.h"
+#include "runtime/batch.h"
 #include "runtime/context.h"
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
 #include "runtime/effects.h"
 #include "runtime/match.h"
 #include "runtime/subsystem_profile.h"
@@ -620,7 +624,6 @@ static void input_c_stick(const MslCoreInputPlayer* input, int8_t* x,
 static void inject_pad_status(int slot, const MslCoreInputPlayer* input)
 {
     HSD_PadStatus* game = &HSD_PadGameStatus[slot];
-    HSD_PadStatus* copy = &HSD_PadCopyStatus[slot];
     int8_t main_x;
     int8_t main_y;
     int8_t c_x;
@@ -647,7 +650,48 @@ static void inject_pad_status(int slot, const MslCoreInputPlayer* input)
     game->nml_subStickY = (float) c_y / (float) MSL_CORE_STICK_SCALE;
     game->nml_analogL = trigger_unit(input->l);
     game->nml_analogR = trigger_unit(input->r);
-    *copy = *game;
+}
+
+// Public input carries physical axes only. Normalize both sticks from
+// the same eight-byte pad. Camera and UCF read this same frame, with the
+// raw coordinates retained for the port's history.
+static inline void msl_input_frame(int slot, const MslInputPlayer* pad)
+{
+#if defined(__AVX2__)
+    HSD_PadStatus* game = &HSD_PadGameStatus[slot];
+    uint32_t held = game->button, buttons = pad->buttons;
+    // Clamping to at least 80 leaves every in-range integer unchanged.
+    // The truncating conversion reproduces HSD_PadClampCheck3.
+    uint32_t axes;
+    memcpy(&axes, &pad->main_x, 4);
+    __m128 raw = _mm_cvtepi32_ps(_mm_cvtepi8_epi32(_mm_cvtsi32_si128(axes)));
+    __m128 sq = _mm_mul_ps(raw, raw);
+    __m128 rr = _mm_add_ps(sq, _mm_permute_ps(sq, 0xb1));
+    __m128 limit = _mm_set1_ps(80.0f);
+    __m128 r = _mm_sqrt_ps(_mm_max_ps(rr, _mm_set1_ps(80.0f * 80.0f)));
+    __m128i clamped = _mm_cvttps_epi32(_mm_div_ps(_mm_mul_ps(raw, limit), r));
+    __m128i sh =
+        _mm_shuffle_epi8(clamped, _mm_setr_epi8(0, 4, 8, 12, -1, -1, -1, -1, -1,
+                                                -1, -1, -1, -1, -1, -1, -1));
+    uint32_t packed = (uint32_t)_mm_cvtsi128_si32(sh);
+    memset(game, 0, sizeof(*game));
+    memcpy(&game->stickX, &packed, 4);
+    game->button = buttons;
+    game->last_button = held;
+    game->trigger = buttons & ~held;
+    game->release = held & ~buttons;
+    game->analogL = pad->l;
+    game->analogR = pad->r;
+    _mm_storeu_ps(&game->nml_stickX,
+                  _mm_div_ps(_mm_cvtepi32_ps(clamped), limit));
+    game->nml_analogL = trigger_unit(pad->l);
+    game->nml_analogR = trigger_unit(pad->r);
+#else
+    MslCoreInputPlayer in = {pad->buttons, pad->main_x, pad->main_y, pad->c_x,
+                             pad->c_y,     pad->l,      pad->r};
+    inject_pad_status(slot, &in);
+#endif
+    msl_ucf_set_pending_pad(slot, pad->main_x, pad->main_y, pad->c_x, pad->c_y);
 }
 
 static void seed_previous_input(Fighter* fp, const MslCoreInputPlayer* input)
@@ -2417,19 +2461,24 @@ void msl_core_match_bind(MslCoreMatch* match)
 // The owner bundle stays bound through all phases. A packet suspension
 // switches the complete bundle before resuming the next match.
 int msl_core_match_step_prepare(bool first, MslCoreMatch* match,
-                              const MslCoreInput* input, uint32_t frame_seed,
+                              const MslCoreInput* input, const MslInput* pads, uint32_t frame_seed,
                               const MslCoreStageEvents* stage_events)
 {
     int i;
 
-    if (match == NULL || input == NULL || stage_events == NULL) {
+    if (match == NULL || (!input && !pads) || stage_events == NULL) {
         fprintf(stderr, "Melee core scalar step received a null owner\n");
         return -1;
     }
     if (first)
         msl_core_match_bind(match);
 #ifdef MSL_WITH_EXTENSION
-    MslCoreInput executed = *input;
+    MslCoreInput executed;
+    if (pads)
+        msl_core_translate_input(&executed, pads);
+    else
+        executed = *input;
+    pads = NULL;
     msl_extension_inputs(match, &executed);
     input = &executed;
 #endif
@@ -2474,6 +2523,19 @@ int msl_core_match_step_prepare(bool first, MslCoreMatch* match,
 
     for (i = 0; i < match->config.num_players; ++i) {
         int slot = match->source_slots[i];
+        if (pads) {
+            msl_input_frame(slot, pads->players + i);
+            continue;
+        }
+        // Hooks can replace a pad or supply processed playback axes.
+        // Keep the same physical decoder after a hook replaces the pad.
+        if (!input->p[i].nml_valid) {
+            const MslCoreInputPlayer* p = input->p + i;
+            MslInputPlayer raw = {p->buttons, p->main_x, p->main_y, p->c_x,
+                                  p->c_y, p->l, p->r};
+            msl_input_frame(slot, &raw);
+            continue;
+        }
         inject_pad_status(slot, &input->p[i]);
         msl_ucf_set_pending_pad(slot, input->p[i].main_x, input->p[i].main_y,
                                 input->p[i].c_x, input->p[i].c_y);
@@ -2654,20 +2716,20 @@ int msl_core_match_step(MslCoreMatch* match, const MslCoreInput* input,
                         uint32_t frame_seed,
                         const MslCoreStageEvents* stage_events)
 {
-    return msl_core_match_step_contiguous(true, match, input, frame_seed,
+    return msl_core_match_step_contiguous(true, match, input, NULL, frame_seed,
                                           stage_events);
 }
 
 int msl_core_match_step_contiguous(bool first, MslCoreMatch* match,
-                                   const MslCoreInput* input,
+                                   const MslCoreInput* input, const MslInput* pads,
                                    uint32_t frame_seed,
                                    const MslCoreStageEvents* stage_events)
 {
 #ifdef MSL_SUBSYSTEM_PROFILE
     uint64_t started = msl_profile_cycles();
 #endif
-    if (msl_core_match_step_prepare(first, match, input, frame_seed,
-                                     stage_events) != 0) {
+    if (msl_core_match_step_prepare(first, match, input, pads, frame_seed,
+                                    stage_events) != 0) {
         return -1;
     }
 #ifdef MSL_SUBSYSTEM_PROFILE

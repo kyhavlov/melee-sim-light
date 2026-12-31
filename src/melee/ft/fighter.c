@@ -18,7 +18,7 @@
 #include "ftdevice.h"
 #include <baselib/gobjplink.h>
 #include "runtime/secondary.h"
-#if defined(__AVX512F__)
+#if defined(__AVX2__) || defined(__AVX512F__)
 #include <immintrin.h>
 #endif
 #include "ftlib.h"
@@ -2135,8 +2135,15 @@ static bool msl_fighter_cpu_input_live(void)
 // state at a different boundary. Hitlag latches edges but freezes commands.
 static inline void msl_count_inputs(u8* age, unsigned n, unsigned pressed)
 {
+#if defined(__AVX512BW__) && defined(__AVX512VL__)
+    unsigned mask = (1u << n) - 1;
+    __m128i old = _mm_maskz_loadu_epi8(mask, age);
+    __m128i next = _mm_maskz_adds_epu8(~pressed, old, _mm_set1_epi8(1));
+    _mm_mask_storeu_epi8(age, mask, next);
+#else
     for (unsigned i = 0; i < n; ++i)
         age[i] = pressed & (1u << i) ? 0 : age[i] + (age[i] != 255);
+#endif
 }
 
 void Fighter_UnkIncrementCounters_8006ABEC(Fighter_GObj* gobj)
@@ -2198,8 +2205,25 @@ static inline void msl_pad_edges(Fighter* fp)
         fp->x2228_b7 = x > 0;
     if (y && y != py)
         fp->x2229_b0 = y < 0;
+#if defined(__AVX512BW__) && defined(__AVX512VL__)
+    // X, Y and trigger are four-byte groups. The third timer in each
+    // group always advances. Crossing a stick threshold preserves the
+    // fourth until the radial test below, but a trigger resets all four.
+    bool trigger = fp->input.x650 >= c->x18;
+    unsigned active =
+        0x444u | (x ? 0x00f : 0) | (y ? 0x0f0 : 0) | (trigger ? 0xf00 : 0);
+    unsigned reset = (x && x != px ? 7 : 0) | (y && y != py ? 0x70 : 0) |
+                     (trigger && fp->input.x654 < c->x18 ? 0xf00 : 0);
+    __m128i old = _mm_maskz_loadu_epi8(0xfff, fp->msl_axes);
+    __m128i step = _mm_add_epi8(old, _mm_set1_epi8(1));
+    __m128i cap = _mm_set1_epi8(-2);
+    step = _mm_mask_min_epu8(cap, active, step, cap);
+    step = _mm_mask_mov_epi8(step, 0x88 & (reset << 1), old);
+    _mm_mask_storeu_epi8(fp->msl_axes, 0xfff, _mm_maskz_mov_epi8(~reset, step));
+#else
     msl_axis(fp->msl_axes, x, px, false);
     msl_axis(fp->msl_axes + 4, y, py, false);
+#endif
     if (lb_8000D148(fp->input.lstick1.x, fp->input.lstick1.y,
                     fp->input.lstick.x, fp->input.lstick.y,
                     0.0f, 0.0f, c->x8_someStickThreshold))
@@ -2208,8 +2232,10 @@ static inline void msl_pad_edges(Fighter* fp)
 #ifdef MSL_CORE_HOSTED
     msl_ucf_apply_pad_buffer(fp);
 #endif
+#if !defined(__AVX512BW__) || !defined(__AVX512VL__)
     msl_axis(fp->msl_axes + 8, fp->input.x650 >= c->x18,
              fp->input.x654 >= c->x18, true);
+#endif
     u32 b = fp->input.x668;
     unsigned edge = ((b & HSD_PAD_AB) >> 8) | (!!(b & HSD_PAD_XY) << 2) |
                     ((b >> 31) << 3) | (!!(b & (HSD_PAD_L | HSD_PAD_R)) << 4) |
@@ -2331,69 +2357,42 @@ static inline void msl_tick_control(Fighter* fp)
                 fp->input.x660 = fp->input.held_inputs;
             }
 
+            const HSD_PadStatus* pad =
+                cpu_input ? NULL : HSD_PadGameStatus + fp->x618_player_id;
+            float x, y, cx, cy;
             if (cpu_input) {
-                SET_STICKS(fp->input.lstick.x, fp->input.lstick.y,
-                           ftCo_800A17E4(fp), ftCo_800A1874(fp));
-                if (DbLevel < 3 && !gm_8016B41C()) {
-                    SET_STICKS(fp->input.cstick.x, fp->input.cstick.y,
-                               ftCo_800A1994(fp), ftCo_800A1A24(fp));
-                } else {
-                    fp->input.cstick.x = 0;
-                    fp->input.cstick.y = 0;
-                }
-
+                x = ftCo_800A17E4(fp);
+                y = ftCo_800A1874(fp);
+                cx = DbLevel < 3 && !gm_8016B41C() ? ftCo_800A1994(fp) : 0;
+                cy = DbLevel < 3 && !gm_8016B41C() ? ftCo_800A1A24(fp) : 0;
                 tempf0 = ftCo_800A1904(fp);
                 tempf1 = ftCo_800A1948(fp);
-
-                fp->input.x650 = (tempf0 > tempf1) ? tempf0 : tempf1;
-
             } else {
-                SET_STICKS(fp->input.lstick.x, fp->input.lstick.y,
-                           HSD_PadGameStatus[fp->x618_player_id].nml_stickX,
-                           HSD_PadGameStatus[fp->x618_player_id].nml_stickY);
-                if (DbLevel < 3 && gm_8016B41C() == 0) {
-                    SET_STICKS(
-                        fp->input.cstick.x, fp->input.cstick.y,
-                        HSD_PadGameStatus[fp->x618_player_id].nml_subStickX,
-                        HSD_PadGameStatus[fp->x618_player_id].nml_subStickY);
-                } else {
-                    fp->input.cstick.x = 0;
-                    fp->input.cstick.y = 0;
-                }
-
-                tempf1 = HSD_PadGameStatus[fp->x618_player_id].nml_analogR;
-                tempf0 = HSD_PadGameStatus[fp->x618_player_id].nml_analogL;
-
-                fp->input.x650 = (tempf0 > tempf1) ? tempf0 : tempf1;
+                x = pad->nml_stickX;
+                y = pad->nml_stickY;
+                cx = DbLevel < 3 && !gm_8016B41C() ? pad->nml_subStickX : 0;
+                cy = DbLevel < 3 && !gm_8016B41C() ? pad->nml_subStickY : 0;
+                tempf0 = pad->nml_analogL;
+                tempf1 = pad->nml_analogR;
             }
-
-            if (ABS(fp->input.lstick.x) <= p_ftCommonData->x0) {
-                fp->input.lstick.x = 0.0f;
-            }
-
-            if (ABS(fp->input.lstick.y) <= p_ftCommonData->x4) {
-                fp->input.lstick.y = 0.0f;
-            }
-
-            if (ABS(fp->input.cstick.x) <= p_ftCommonData->x0) {
-                fp->input.cstick.x = 0.0f;
-            }
-
-            if (ABS(fp->input.cstick.y) <= p_ftCommonData->x4) {
-                fp->input.cstick.y = 0.0f;
-            }
-
-            if (fp->input.x650 <= p_ftCommonData->x10) {
-                fp->input.x650 = 0.0f;
-            }
-
-            if (cpu_input) {
-                fp->input.held_inputs = ftCo_800A198C(fp);
-            } else {
-                fp->input.held_inputs =
-                    HSD_PadGameStatus[fp->x618_player_id].button;
-            }
-
+            const ftCommonData* c = p_ftCommonData;
+#if defined(__AVX2__)
+            __m128 xy = _mm_setr_ps(x, y, cx, cy);
+            __m128 threshold = _mm_setr_ps(c->x0, c->x4, c->x0, c->x4);
+            __m128 live =
+                _mm_and_ps(xy, _mm_cmp_ps(_mm_andnot_ps(_mm_set1_ps(-0.f), xy),
+                                          threshold, _CMP_NLE_UQ));
+            _mm_storel_pi((__m64*)&fp->input.lstick, live);
+            _mm_storeh_pi((__m64*)&fp->input.cstick, live);
+#else
+            fp->input.lstick =
+                (Vec2){ABS(x) <= c->x0 ? 0 : x, ABS(y) <= c->x4 ? 0 : y};
+            fp->input.cstick =
+                (Vec2){ABS(cx) <= c->x0 ? 0 : cx, ABS(cy) <= c->x4 ? 0 : cy};
+#endif
+            float analog = tempf0 > tempf1 ? tempf0 : tempf1;
+            fp->input.x650 = analog <= c->x10 ? 0 : analog;
+            fp->input.held_inputs = cpu_input ? ftCo_800A198C(fp) : pad->button;
             if (gm_8016B0FC()) {
                 fp->input.x650 = 0.0f;
                 if (cpu_input) {
@@ -3587,13 +3586,13 @@ static inline void msl_tick_resolve(Fighter* fp)
         // The CPU input tree reads every fighter's hurt-capsule extents
         // (x1A88.x55C/x560/x564/x568): the follower think consumes the
         // leader's x564 approach radius and ftcpuattack range checks consume
-        // any target's spans. ftCo_800A0DA4 refreshes all capsules (a
-        // superset of the dynamics-owned publication), so run it whenever a
-        // CPU-driven fighter exists; the fields are dead state otherwise.
+        // any target's spans. Ordinary contacts read on demand before
+        // this phase. ftColl_8007AF28 invalidates them before the next
+        // contact pass. The dynamics solver reads its own link positions
+        // and the parent joint. The draw boundary publishes the matrices
+        // for ftCo_8009CB40 independently of these capsule endpoints.
         if (msl_fighter_cpu_input_live()) {
             ftCo_800A0DA4(fp);
-        } else {
-            ftCo_HeadlessPublishDynamicHurtCapsules(fp);
         }
 #endif
     }

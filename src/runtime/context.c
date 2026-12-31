@@ -38,7 +38,6 @@ void msl_core_bind_game_data(MslCoreGameData* game_data)
     msl_bound.item_state = NULL;
     msl_bound.pad_master = NULL;
     msl_bound.pad_game = NULL;
-    msl_bound.pad_copy = NULL;
     msl_bound.ft_device = NULL;
     msl_bound.ft_coll = NULL;
     msl_bound.ft_anim = NULL;
@@ -97,7 +96,6 @@ void msl_core_bind_match(MslCoreMatch* match)
     msl_bound.item_state = &match->source.item;
     msl_bound.pad_master = match->source.pad_master;
     msl_bound.pad_game = match->source.pad_game;
-    msl_bound.pad_copy = match->source.pad_copy;
     msl_bound.ft_device = &match->source.ft_device;
     msl_bound.ft_coll = &match->source.ft_coll;
     msl_bound.ft_anim = &match->source.ft_anim;
@@ -457,11 +455,6 @@ HSD_PadStatus* msl_core_pad_master_status(void)
 HSD_PadStatus* msl_core_pad_game_status(void)
 {
     return msl_core_source_match_state()->pad_game;
-}
-
-HSD_PadStatus* msl_core_pad_copy_status(void)
-{
-    return msl_core_source_match_state()->pad_copy;
 }
 
 StageInfo* msl_core_stage_info(void)

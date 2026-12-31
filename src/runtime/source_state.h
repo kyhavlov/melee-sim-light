@@ -217,7 +217,6 @@ typedef struct MslSourceMatchState {
     MslPlayerState player;
     HSD_PadStatus pad_master[4];
     HSD_PadStatus pad_game[4];
-    HSD_PadStatus pad_copy[4];
     StageInfo stage;
     MslItemState item;
     u32 fighter_spawn_counter;

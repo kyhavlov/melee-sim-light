@@ -336,9 +336,10 @@ static bool match_frozen(MslCoreMatch* match)
 }
 
 static inline int msl_step_running_match(bool first, MslCoreMatch* match,
-                                         const MslCoreInput* input)
+                                         const MslCoreInput* input,
+                                         const MslInput* pads)
 {
-    static const MslCoreStageEvents no_stage_events = { 0 };
+    static const MslCoreStageEvents no_stage_events = {0};
     // Freeze completed games at the batch boundary. The replay runner
     // can still step the scalar match through recorded tails.
     if (match_frozen(match)) {
@@ -347,7 +348,7 @@ static inline int msl_step_running_match(bool first, MslCoreMatch* match,
 #endif
         return 0;
     }
-    return msl_core_match_step_contiguous(first, match, input,
+    return msl_core_match_step_contiguous(first, match, input, pads,
                                           match->random_seed, &no_stage_events);
 }
 
@@ -431,7 +432,6 @@ msl_run_lane(MslCoreBatch* batch, uint32_t frames, const MslInput* inputs,
                 return (MslCoreResult) result;
             first = true;
         } else if (step) {
-            MslCoreInput input;
 #ifdef MSL_CHAIN_SIMD
             if (queue) {
                 static const MslCoreStageEvents none = { 0 };
@@ -447,10 +447,10 @@ msl_run_lane(MslCoreBatch* batch, uint32_t frames, const MslInput* inputs,
 #endif
                     goto publish;
                 } else {
-                    msl_core_translate_input(&input, inputs + row);
                     lane->frame_seed = match->random_seed;
-                    if (msl_core_match_step_prepare(false, match, &input,
-                                                     lane->frame_seed, &none))
+                    if (msl_core_match_step_prepare(false, match, NULL,
+                                                    inputs + row,
+                                                    lane->frame_seed, &none))
                         return MSL_CORE_INVALID_STATE;
                     u64* mask = match->gobj.init_data.unk_2;
                     lane->mask = mask ? *mask : 0;
@@ -468,8 +468,7 @@ msl_run_lane(MslCoreBatch* batch, uint32_t frames, const MslInput* inputs,
             } else
 #endif
             {
-                msl_core_translate_input(&input, inputs + row);
-                if (msl_step_running_match(first, match, &input))
+                if (msl_step_running_match(first, match, NULL, inputs + row))
                     return MSL_CORE_INVALID_STATE;
                 first = false;
             }
@@ -625,8 +624,8 @@ MslCoreResult msl_core_batch_step_matches(
     for (i = 0; i < batch->match_count; ++i) {
         if (selected(match_mask, mask_stride, i)) {
             if (msl_step_running_match(true, &batch->matches[i],
-                                       row_const(inputs, input_stride, i)) !=
-                0) {
+                                       row_const(inputs, input_stride, i),
+                                       NULL) != 0) {
                 return MSL_CORE_INVALID_STATE;
             }
         }

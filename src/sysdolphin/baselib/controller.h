@@ -90,15 +90,14 @@ extern HSD_PadStatus HSD_PadCopyStatus[4];
 #include <runtime/context.h>
 #define msl_core_pad_master_status() (msl_bound.pad_master)
 #define msl_core_pad_game_status() (msl_bound.pad_game)
-#define msl_core_pad_copy_status() (msl_bound.pad_copy)
 #else
 HSD_PadStatus* msl_core_pad_master_status(void);
 HSD_PadStatus* msl_core_pad_game_status(void);
-HSD_PadStatus* msl_core_pad_copy_status(void);
 #endif
 #define HSD_PadMasterStatus (msl_core_pad_master_status())
 #define HSD_PadGameStatus (msl_core_pad_game_status())
-#define HSD_PadCopyStatus (msl_core_pad_copy_status())
+// Headless steps publish exactly one sample per port for all readers.
+#define HSD_PadCopyStatus HSD_PadGameStatus
 #endif
 
 static inline float HSD_PadGetNmlStickY(u8 slot)

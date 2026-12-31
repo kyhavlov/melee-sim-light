@@ -262,6 +262,8 @@ int main(int argc, char** argv)
                pose->node_count * sizeof(*pose->euler));
     add_region("curves", pose->curves,
                pose->curve_count * sizeof(*pose->curves));
+    add_region("channels", pose->channels,
+               pose->track_node_count * sizeof(*pose->channels));
     add_region("pose-hash", pose->program_hash,
                (pose->program_hash_mask + 1) * sizeof(*pose->program_hash));
 

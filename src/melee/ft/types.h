@@ -1507,7 +1507,6 @@ struct Fighter {
     };
     /*  fp+68A */ u8 x68A;
     /*  fp+68B */ u8 x68B;
-    u16 msl_dynamic_hurt; // Priority 14, in hurt_capsules index order.
     /* fp+119E */ u8 hurt_capsules_len;
     /* fp+119F */ u8 x119F;
     /* fp+1828 */ enum_t x1828;

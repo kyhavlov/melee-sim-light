@@ -113,6 +113,84 @@ static int msl_test_entry(Fighter* fp)
     return 0;
 }
 
+// Change rates across segment boundaries, then interrupt at tick six.
+// Both the first fractional request and the change after an integer tick
+// must leave individual decoders at exactly the same relative time.
+static unsigned msl_rate_checks;
+
+static int msl_test_rate(Fighter* fp)
+{
+    const int motions[] = {ftCo_SM_Fall, ftCo_SM_Wait1_0, ftCo_SM_JumpF,
+                           ftCo_SM_Dash, ftCo_SM_AttackAirN};
+    const float speeds[] = {.375f, .375f, .8125f, .98765f, 1.675f,
+                            .45f,  .51f,  1.01f,  .127f,   1.245f};
+    HSD_JObj* root = fp->parts[FtPart_TopN].joint;
+    MslLocalPose expected[ARRAY_SIZE(speeds)][FIGHTER_PARTS_ALLOC_COUNT];
+    if (!root->msl_count || fp->kind == FTKIND_KIRBY)
+        return 0;
+    for (unsigned m = 0; m < ARRAY_SIZE(motions); m++) {
+        fp->x594_s32 = fp->x24[motions[m]].x10_animCurrFlags;
+        if (Fighter_AnimSourceKind(fp) != fp->kind ||
+            Fighter_AnimSourceParts(fp))
+            continue;
+        ftData_80085CD8(fp, fp, motions[m]);
+        if (!fp->x590 || fp->x590->frames < 10)
+            continue;
+        unsigned before = msl_rate_checks;
+        for (unsigned option = 0; option < 2; option++) {
+            if (option && before == msl_rate_checks)
+                break;
+            for (unsigned use = 0; use < 2; use++) {
+                float rate = option ? 1 : speeds[0];
+                float start = option ? 0 : .875f;
+                ftAnim_80070758(root);
+                ftAnim_8006FA58(fp, FtPart_TransN,
+                                fp->x108_costume_joint->child);
+                if (use) {
+                    if (!msl_body_start(fp, root, fp->x590, start, rate, false,
+                                        false))
+                        break;
+                } else {
+                    ftAnim_8006FE08(fp, false);
+                    ftAnim_80070710(root, start);
+                    msl_fighter_pose_set_tree_rate(root, rate);
+                }
+                for (unsigned tick = 0; tick < ARRAY_SIZE(speeds); tick++) {
+                    if (tick)
+                        msl_fighter_pose_set_tree_rate(root, speeds[tick]);
+                    if (use && tick == 6)
+                        msl_pose_invalidate_body(root);
+                    if (!use || tick >= 6) {
+                        HSD_JObjClearFlagsAll(root, JOBJ_USE_QUATERNION);
+                        ftAnim_8006E7B8(fp, FtPart_TopN);
+                    } else if (!msl_pose_tick_body(root, false)) {
+                        fprintf(stderr, "clock failed %d %d %d %d\n", fp->kind,
+                                motions[m], option, tick);
+                        return -1;
+                    }
+                    for (unsigned k = 0; k < root->msl_count; k++) {
+                        HSD_JObj* j = msl_rotation_owner(root + k);
+                        MslLocalPose v = {j->rotate, j->scale, j->translate};
+                        if (!use)
+                            expected[tick][k] = v;
+                        else if (memcmp(&v, &expected[tick][k], sizeof(v))) {
+                            fprintf(stderr,
+                                    "rate mismatch kind %d motion %d option %u "
+                                    "tick %u joint %d\n",
+                                    fp->kind, motions[m], option, tick,
+                                    j->msl_part);
+                            return -1;
+                        }
+                    }
+                    if (use && tick + 1 == ARRAY_SIZE(speeds))
+                        msl_rate_checks++;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 // ftCo_80091E78 requests Guard at 10 + the smoothed shield angle. Compare
 // every retained joint with the individual decoder, then interrupt the
 // layer and let the next tick cross a key at a different rate.
@@ -629,7 +707,7 @@ int main(int argc, char** argv)
             if (msl_test_ecb_matrices(fp, true) != 0 ||
                 msl_test_ecb_matrices(fp, false) != 0)
                 return 1;
-            if (msl_test_seek(fp) || msl_test_entry(fp))
+            if (msl_test_seek(fp) || msl_test_entry(fp) || msl_test_rate(fp))
                 return 1;
             if (match.follower_fighters[0]) {
                 fp = GET_FIGHTER(match.follower_fighters[0]);
@@ -652,6 +730,9 @@ int main(int argc, char** argv)
         printf("gameplay-parts: %u fractional shield seeks\n", msl_seek_checks);
         printf("gameplay-parts: %u body starts, %u fused entries\n",
                msl_clock_checks, msl_entry_checks);
+        printf("gameplay-parts: %u variable-rate segments\n", msl_rate_checks);
+        if (!msl_rate_checks)
+            return 1;
         if (!msl_clock_checks)
             return 1;
 #ifdef __AVX512VL__

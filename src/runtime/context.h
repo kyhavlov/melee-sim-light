@@ -60,7 +60,6 @@ typedef struct MslBindings {
     MslItemState* item_state;
     HSD_PadStatus* pad_master;
     HSD_PadStatus* pad_game;
-    HSD_PadStatus* pad_copy;
     MslFtDeviceState* ft_device;
     MslFtCollState* ft_coll;
     MslFtAnimScratch* ft_anim;

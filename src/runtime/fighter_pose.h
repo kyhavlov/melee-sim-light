@@ -124,6 +124,14 @@ typedef struct MslFighterPose {
 } MslFighterPose;
 
 #ifdef MSL_NATIVE_POSE
+// A retained motion channel in physical joint order. dst is a byte
+// offset into the rig. offset indexes the immutable curve stream.
+typedef struct MslPoseAxis {
+    uint32_t offset;
+    uint16_t dst;
+    int16_t origin;
+} MslPoseAxis;
+
 typedef struct MslPoseLanding {
     float rate;
     uint32_t start;
@@ -143,7 +151,7 @@ typedef struct MslFighterPoseProgram {
 #ifdef MSL_NATIVE_POSE
     // One-based fighter kind, number of retained joints, keyed joints.
     uint8_t msl_rig_kind, msl_live, msl_tracks;
-    struct MslAimAxis* aim;
+    const MslPoseAxis* channels;
     uint16_t axes;
     MslPoseLanding landing[2]; // Normal and L-cancelled rates.
 #endif
@@ -180,6 +188,7 @@ typedef struct MslFighterPosePrograms {
     MslCurve* curves;
     MslEulerRun* euler;
     struct MslBodySlot* motion;
+    MslPoseAxis* channels;
     uint32_t* curve_offsets;
     size_t curve_count;
 #endif
