@@ -455,7 +455,7 @@ include $(ROOT)/tools/build/profile.mk
 endif
 NATIVE_FLAGS_SIGNATURE := $(NATIVE_CPPFLAGS)|$(NATIVE_BASE_CFLAGS)|$(NATIVE_LINK_FLAGS)|$(NATIVE_SUBSYSTEM_PROFILE)|$(MSL_NATIVE_TRIG_FLAGS)|$(MSL_GAME_TRIG_OBJS)|$(NATIVE_RELEASE_OPT_OBJS)
 
-.PHONY: ppc-layout ppc-layout-check all bootstrap extract ppc native python-library native-release native-release-benchmark runtime-census large-batch-smoke benchmark-prepare benchmark-native subsystem-profile benchmark-9950x3d-vcache-256 benchmark-9950x3d-vcache-512 benchmark-9950x3d-frequency-256 benchmark-9950x3d-frequency-512 wasm wasm-smoke viewer-build viewer viewer-smoke viewer-production-smoke viewer-schema viewer-schema-check lifecycle-benchmark source-check validator validation-suite validation-supported-domain validation-release-supported-domain clean toolchain data-check ppc-smoke native-smoke test test-full format-check slpz-convert FORCE
+.PHONY: ppc-layout ppc-layout-check all bootstrap extract ppc native python-library native-release native-release-benchmark runtime-census large-batch-smoke benchmark-prepare benchmark-native subsystem-profile wasm wasm-smoke viewer-build viewer viewer-smoke viewer-production-smoke viewer-schema viewer-schema-check lifecycle-benchmark source-check validator validation-suite validation-supported-domain validation-release-supported-domain clean toolchain data-check ppc-smoke native-smoke test test-full format-check slpz-convert FORCE
 
 all: native python-library
 
@@ -1005,22 +1005,6 @@ subsystem-profile: data-check benchmark-prepare
 	@"$(PY)" "$(ROOT)/tools/performance/report_subsystem_profile.py" \
 		--binary "$(SUBSYSTEM_PROFILE_REPLAY_BENCH)" \
 		--input "$(SUBSYSTEM_PROFILE_RAW)"
-
-benchmark-9950x3d-vcache-256:
-	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" benchmark-native \
-		BENCHMARK_CPU=0 BENCHMARK_MATCHES=256
-
-benchmark-9950x3d-vcache-512:
-	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" benchmark-native \
-		BENCHMARK_CPU=0 BENCHMARK_MATCHES=512
-
-benchmark-9950x3d-frequency-256:
-	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" benchmark-native \
-		BENCHMARK_CPU=8 BENCHMARK_MATCHES=256
-
-benchmark-9950x3d-frequency-512:
-	@$(MAKE) --no-print-directory -f "$(ROOT)/Makefile" benchmark-native \
-		BENCHMARK_CPU=8 BENCHMARK_MATCHES=512
 
 validation-suite:
 	@MSL_DATA_DIR="$(abspath $(MSL_DATA_DIR))" "$(PY)" -m tools.validation.validate_replay \

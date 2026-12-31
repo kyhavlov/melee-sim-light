@@ -28,9 +28,9 @@ make validation-suite
 make validation-supported-domain
 ```
 
-The first is the normal filtered-capable runner. The second fixes the complete supported manifest
-as a material checkpoint. PPC remains a build/smoke oracle; native is the production validation
-backend and owns the complete output locks.
+Use `validation-suite` for focused checks and `validation-supported-domain` with
+default filters for the full native gate. Native validation checks every output
+lock. PPC provides an independent check on individual suites.
 
 ## Source synchronization
 
@@ -46,8 +46,6 @@ Local gameplay deltas are classified in `src/upstream_delta_ledger.tsv`.
 
 ## Performance
 
-The production benchmark uses packed replay input tapes, resident matches, ordinary free-running
-gameplay, and the 128-frame observation/terminal ring expected by RL consumers. Python and replay
-comparison are outside the timed loop. See the
-[performance record](../agent_docs/performance/BASELINE.md) for the retained baseline and
-measured subsystem breakdown.
+The [public benchmark](../agent_docs/performance/BASELINE.md) measures single-frame
+and 16-frame calls on the same recorded controller inputs. Both paths write every
+observation and terminal flag. The runner compares those outputs outside the timed loop.

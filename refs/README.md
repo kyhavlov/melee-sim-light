@@ -54,9 +54,8 @@ rows. Frame numbering: the probe counter at `0x804D6CF4`, the dump `frame_index`
 validator frame agree; the sim's `match->frame_id` at `msl_core_match_step_prepare` is one
 behind the validator frame being produced. Anchor by values, not labels.
 
-The probe driver scripts (`tools/dolphin/*.py`, including the engine-dump reader) are not
-present on `decomp-port-*` branches; take them from a branch that has them, e.g.
-`git show newchar-puff:tools/dolphin/engine_dump_io.py`. Some carry stale flags — check the
+The probe drivers remain in Git history. To inspect the engine-dump reader, run
+`git show 9df3171d:tools/dolphin/engine_dump_io.py`. Check the
 Dolphin invocation and the generated `Dolphin.ini` before trusting a run. Audio must be
 `Backend = No Audio Output` (`NullSound` is not a valid name in this fork and falls back to
 an audible default), and a fresh `--user-dir` yields an empty probe file on its first run;
